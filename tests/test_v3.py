@@ -536,3 +536,12 @@ def test_every_command_in_the_help_texts_is_wired_up(brain):
     texts += [v for lang in T.values() for v in lang.values()]
     mentioned = {m for txt in texts for m in _re.findall(r"(?<![\w<])/([a-z]{3,})\b", txt)}
     assert mentioned and mentioned <= wired, sorted(mentioned - wired)
+
+
+def test_several_commands_in_one_message():
+    from campusbot.core import split_commands
+
+    assert split_commands("/deptcode CS CSE, AIDS ADS, AIML AML, CYS CSE, EC ECE\n/sections A B C D") == [
+        ("deptcode", "CS CSE, AIDS ADS, AIML AML, CYS CSE, EC ECE"), ("sections", "A B C D")]
+    assert split_commands("/notice Lab moved\nto Room 204\nat 2 PM") == [("notice", "Lab moved\nto Room 204\nat 2 PM")]
+    assert split_commands("/stats@test_campus_bot") == [("stats", "")]

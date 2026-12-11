@@ -112,7 +112,7 @@ git remote add origin https://github.com/elijaharasavilli/campusbot.git
 git push -u origin main
 ```
 
-GitHub Actions runs 153 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
+GitHub Actions runs 155 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
 Wait for the green tick.
 
 ---

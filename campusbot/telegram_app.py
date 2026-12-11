@@ -24,7 +24,7 @@ from telegram.constants import ChatType, ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from .core import Brain, Button, FileInfo, Notify, PersonalNotify, Reply, SendDoc, Text, Toast, User
+from .core import Brain, Button, FileInfo, Notify, PersonalNotify, Reply, SendDoc, Text, Toast, User, split_commands
 from .extract import extract
 
 log = logging.getLogger("campusbot")
@@ -249,15 +249,15 @@ class TelegramBot:
         msg = update.effective_message
         if not msg or not msg.text:
             return
-        head, _, rest = msg.text.replace("\n", " \n", 1).partition(" ")
-        name = head.lstrip("/").split("@")[0].lower()
-        if name == "aistatus" and update.effective_chat and await asyncio.to_thread(self.brain.is_admin, user_of(update).id):
-            try:  # the live check calls each AI model once; tell the admin it takes a little while
-                await context.bot.send_message(update.effective_chat.id,
-                                               "⏳ Testing each AI model live. This takes 10–60 seconds…")
-            except TelegramError:
-                pass
-        await self.render(update, context, await asyncio.to_thread(self.brain.command, user_of(update), name, rest))
+        for name, rest in split_commands(msg.text)[:10]:  # several commands pasted in one message: run each
+            if name == "aistatus" and update.effective_chat and \
+                    await asyncio.to_thread(self.brain.is_admin, user_of(update).id):
+                try:  # the live check calls each AI model once; tell the admin it takes a little while
+                    await context.bot.send_message(update.effective_chat.id,
+                                                   "⏳ Testing each AI model live. This takes 10–60 seconds…")
+                except TelegramError:
+                    pass
+            await self.render(update, context, await asyncio.to_thread(self.brain.command, user_of(update), name, rest))
 
     async def on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         msg = update.effective_message

@@ -142,6 +142,21 @@ class RateLimiter:
             return True
 
 
+def split_commands(text: str) -> list[tuple[str, str]]:
+    """'/deptcode CS CSE\n/sections A B C D' -> [('deptcode', 'CS CSE'), ('sections', 'A B C D')].
+
+    Staff often paste several commands in one message. A line starting with '/' starts a new command; other lines
+    belong to the command above (so a multi-line /notice stays one notice)."""
+    out: list[list[str]] = []
+    for line in (text or "").splitlines():
+        if line.strip().startswith("/") or not out:
+            head, _, rest = line.strip().partition(" ")
+            out.append([head.lstrip("/").split("@")[0].lower(), rest.strip()])
+        else:
+            out[-1][1] = (out[-1][1] + "\n" + line).strip("\n")
+    return [(n, a.strip()) for n, a in out if n]
+
+
 TOP_ONLY = {"broadcast", "stats", "aistatus", "reindex"}  # whole-college tools: owner and dean
 SEARCH_TOOLS = {"alias", "unalias", "forget"}  # change search for everyone: owner, dean, HOD
 

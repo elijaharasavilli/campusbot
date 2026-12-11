@@ -264,3 +264,13 @@ def test_admin_files_in_groups_need_a_hashtag(brain):
     assert brain.store.count_in() == 1
     for t in ctx.tasks:
         run(t)
+
+
+def test_pasted_commands_each_run(brain):
+    tb, bot = TelegramBot(brain), FakeBot()
+    ctx = make_context(bot)
+    ctx.args = []
+    run(tb.on_admin_command(msg_update(ADMIN.id, text="/deptcode AIDS ADS, EC ECE\n/sections A B C"), ctx))
+    assert brain.store.get_setting("dept_codes") == {"AIDS": "ADS", "EC": "ECE"}
+    assert brain.store.get_setting("sections") == ["A", "B", "C"]
+    assert len([x for x in bot.sent if x[0] == "message"]) == 2  # one reply per command

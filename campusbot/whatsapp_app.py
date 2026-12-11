@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from .core import Brain, Button, FileInfo, Notify, PersonalNotify, Reply, SendDoc, Text, Toast, User
+from .core import Brain, Button, FileInfo, Notify, PersonalNotify, Reply, SendDoc, Text, Toast, User, split_commands
 from .extract import extract
 
 log = logging.getLogger(__name__)
@@ -278,8 +278,10 @@ class WhatsAppBot:
         if low in GREETINGS:
             return await asyncio.to_thread(b.start, user, "")
         if text.startswith("/"):
-            head, _, rest = text.replace("\n", " \n", 1).partition(" ")
-            return await self.command(user, head[1:].lower(), rest.strip())
+            out: list[Reply] = []
+            for name, rest in split_commands(text)[:10]:  # several commands pasted in one message: run each
+                out += await self.command(user, name, rest)
+            return out
         out = await asyncio.to_thread(b.text, user, text)
         if new:  # first message ever: welcome first, then the answer
             out = (await asyncio.to_thread(b.start, user, ""))[:1] + out

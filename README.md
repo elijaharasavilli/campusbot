@@ -11,7 +11,7 @@ their own exam room, without asking anyone in a group.
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0b0b0c?logo=python&logoColor=C6F432)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-C6F432?labelColor=0b0b0c&logo=telegram)
 ![WhatsApp](https://img.shields.io/badge/WhatsApp-Cloud%20API-C6F432?labelColor=0b0b0c&logo=whatsapp)
-![Tests](https://img.shields.io/badge/tests-153%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-155%20passing-C6F432?labelColor=0b0b0c)
 ![Search](https://img.shields.io/badge/search%20benchmark-29%2F30%20without%20AI-C6F432?labelColor=0b0b0c)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-C6F432?labelColor=0b0b0c)
 
@@ -171,7 +171,7 @@ python -m campusbot
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                    # 153 tests on SQLite
+pytest                                    # 155 tests on SQLite
 CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
 ```
 
