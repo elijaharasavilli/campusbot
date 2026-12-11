@@ -88,6 +88,7 @@ users = Table(
     Column("student_id", String(30), nullable=False, default=""),  # e.g. 24JUCS224
     Column("lang", String(4), nullable=False, default="en"),  # language of the last message (en/ta/te/hi)
     Column("muted", Boolean, nullable=False, default=False),  # class alerts off
+    Column("bus_stops", String(600), nullable=False, default=""),  # "Porur|Adyar"; "-" = doesn't take the bus
 )
 
 roles = Table(  # who can upload: dean / hod / teacher / cr (the owner comes from ADMIN_IDS)
@@ -183,6 +184,37 @@ exams = Table(  # exam calendar read from uploaded timetables (one row per exam)
     Column("subject", String(200), nullable=False, default=""),
 )
 
+bus_pages = Table(  # each bus-sheet photo an admin posted, as read by AI (waits ~40 s for the rest of the album)
+    "bus_pages", meta,
+    Column("doc_id", Integer, primary_key=True, autoincrement=False),
+    Column("file_id", String(255), nullable=False),
+    Column("posted_by", BigInteger, nullable=False, default=0),
+    Column("uploaded_at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("date_read", String(10), nullable=False, default=""),  # YYYY-MM-DD printed on the sheet, if any
+    Column("drop_time", String(20), nullable=False, default=""),
+    Column("rows", Text, nullable=False, default="[]"),  # JSON: [{sno, destination, stops, bus, box}]
+    Column("status", String(8), nullable=False, default="pending"),  # pending | held | sent
+)
+
+bus_rows = Table(  # the day's routes (later photos for the same day replace rows with the same S.No)
+    "bus_rows", meta,
+    Column("day", String(10), primary_key=True),
+    Column("sno", Integer, primary_key=True, autoincrement=False),
+    Column("bus", String(12), nullable=False),
+    Column("destination", String(120), nullable=False, default=""),
+    Column("stops", Text, nullable=False, default=""),  # "|"-joined
+    Column("file_id", String(255), nullable=False, default=""),  # the photo this row is on
+    Column("box", String(80), nullable=False, default=""),  # JSON [y0, y1] as fractions of the photo height
+    Column("drop_time", String(20), nullable=False, default=""),
+)
+
+bus_sent = Table(  # which buses each person was told, per day (for "changed since yesterday" and corrections)
+    "bus_sent", meta,
+    Column("user_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("day", String(10), primary_key=True),
+    Column("buses", String(200), nullable=False, default=""),
+)
+
 LEARN_AFTER = 3  # different students must pick the same file before the bot learns it
 
 
@@ -223,6 +255,11 @@ class Profile:
     student_id: str = ""
     lang: str = "en"
     muted: bool = False
+    bus_stops: str = ""
+
+    @property
+    def stops(self) -> list[str]:
+        return [x for x in self.bus_stops.split("|") if x and x != "-"]
 
     @property
     def empty(self) -> bool:
@@ -230,8 +267,9 @@ class Profile:
 
 
 def _profile(row) -> Profile:
-    branch, year, section, student_id, lang, muted = row
-    return Profile(branch or "", int(year or 0), section or "", student_id or "", lang or "en", bool(muted))
+    branch, year, section, student_id, lang, muted, bus_stops = row
+    return Profile(branch or "", int(year or 0), section or "", student_id or "", lang or "en", bool(muted),
+                   bus_stops or "")
 
 
 def _doc(row) -> Doc:
@@ -403,7 +441,7 @@ class Store:
             c.execute(insert(users).values(user_id=user_id, name=name[:200], username=username[:100]))
             return True
 
-    _PCOLS = ("branch", "year", "section", "student_id", "lang", "muted")
+    _PCOLS = ("branch", "year", "section", "student_id", "lang", "muted", "bus_stops")
 
     def profile(self, user_id: int) -> Profile:
         with self.engine.connect() as c:
@@ -664,6 +702,87 @@ class Store:
                  .where(exams.c.day >= start, exams.c.day <= end).order_by(exams.c.day, exams.c.session, exams.c.id))
             rows = c.execute(q).all()
         return [(live[r[0]], r[1], r[2], r[3]) for r in rows if r[0] in live]
+
+    # ------------------------------------------------------------------ college bus
+    def add_bus_page(self, doc_id: int, file_id: str, posted_by: int, date_read: str, drop_time: str,
+                     rows: list[dict]) -> None:
+        import json
+
+        with self.engine.begin() as c:
+            c.execute(delete(bus_pages).where(bus_pages.c.doc_id == doc_id))
+            c.execute(insert(bus_pages).values(doc_id=doc_id, file_id=file_id, posted_by=posted_by, uploaded_at=_now(),
+                                               date_read=date_read, drop_time=drop_time, rows=json.dumps(rows),
+                                               status="pending"))
+
+    def bus_pages(self, statuses: tuple[str, ...] = ("pending",)) -> list[dict]:
+        import json
+
+        with self.engine.connect() as c:
+            q = select(bus_pages).where(bus_pages.c.status.in_(statuses)).order_by(bus_pages.c.doc_id)
+            out = []
+            for r in c.execute(q).mappings():
+                d = dict(r)
+                d["rows"] = json.loads(d["rows"] or "[]")
+                out.append(d)
+        return out
+
+    def set_bus_page_status(self, doc_ids: list[int], status: str) -> None:
+        with self.engine.begin() as c:
+            c.execute(update(bus_pages).where(bus_pages.c.doc_id.in_(doc_ids)).values(status=status))
+
+    def bus_posters(self, since: datetime) -> set[int]:
+        with self.engine.connect() as c:
+            return {r[0] for r in c.execute(select(bus_pages.c.posted_by).where(bus_pages.c.uploaded_at >= since))}
+
+    def save_bus_rows(self, day: str, rows: list[dict]) -> None:
+        import json
+
+        with self.engine.begin() as c:
+            for r in rows:
+                c.execute(delete(bus_rows).where(bus_rows.c.day == day, bus_rows.c.sno == r["sno"]))
+                c.execute(insert(bus_rows).values(day=day, sno=r["sno"], bus=r["bus"], destination=r["destination"],
+                                                  stops="|".join(r["stops"]), file_id=r.get("file_id", ""),
+                                                  box=json.dumps(r.get("box") or []), drop_time=r.get("drop_time", "")))
+
+    def bus_rows(self, day: str) -> list[dict]:
+        return self.bus_rows_between(day, day)
+
+    def bus_rows_between(self, start: str, end: str) -> list[dict]:
+        import json
+
+        with self.engine.connect() as c:
+            q = select(bus_rows).where(bus_rows.c.day >= start, bus_rows.c.day <= end).order_by(bus_rows.c.day,
+                                                                                               bus_rows.c.sno)
+            out = []
+            for r in c.execute(q).mappings():
+                d = dict(r)
+                d["stops"] = [x for x in d["stops"].split("|") if x]
+                d["box"] = json.loads(d["box"] or "[]")
+                out.append(d)
+        return out
+
+    def bus_sent_get(self, user_id: int, day: str) -> str | None:
+        with self.engine.connect() as c:
+            return c.execute(select(bus_sent.c.buses).where(bus_sent.c.user_id == user_id,
+                                                           bus_sent.c.day == day)).scalar()
+
+    def bus_sent_before(self, day: str) -> dict[int, str]:
+        """Each person's buses on the last day before `day` they were told (for 'changed since yesterday')."""
+        with self.engine.connect() as c:
+            rows = c.execute(select(bus_sent.c.user_id, bus_sent.c.day, bus_sent.c.buses)
+                             .where(bus_sent.c.day < day).order_by(bus_sent.c.day)).all()
+        return {r[0]: r[2] for r in rows}
+
+    def bus_sent_on(self, day: str) -> dict[int, str]:
+        with self.engine.connect() as c:
+            return {r[0]: r[1] for r in c.execute(select(bus_sent.c.user_id, bus_sent.c.buses)
+                                                  .where(bus_sent.c.day == day))}
+
+    def bus_sent_set(self, items: list[tuple[int, str, str]]) -> None:
+        with self.engine.begin() as c:
+            for uid, day, buses in items:
+                c.execute(delete(bus_sent).where(bus_sent.c.user_id == uid, bus_sent.c.day == day))
+                c.execute(insert(bus_sent).values(user_id=uid, day=day, buses=buses))
 
     # ------------------------------------------------------------------ weekly numbers + backup
     def missing_since(self, since: datetime, user_ids: set[int] | None = None, limit: int = 5) -> list[tuple[str, int]]:

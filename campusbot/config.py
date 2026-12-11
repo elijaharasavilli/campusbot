@@ -31,6 +31,7 @@ DEFAULT_CATEGORIES = [
     Category("lab", "Lab Manuals", "🧪", ("lab", "manual", "record", "experiment")),
     Category("circular", "Circulars", "📢", ("circular", "notice", "announcement", "holiday")),
     Category("results", "Results", "🏆", ("result", "marks", "grades", "memo")),
+    Category("bus", "Bus Routes", "🚌", ("bus route", "bus routes", "bus list", "bus number")),
     Category("other", "Other", "📁", ()),
 ]
 

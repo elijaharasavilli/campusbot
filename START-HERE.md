@@ -115,7 +115,7 @@ git remote add origin https://github.com/elijaharasavilli/campusbot.git
 git push -u origin main
 ```
 
-GitHub Actions runs 167 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
+GitHub Actions runs 187 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
 Wait for the green tick.
 
 ---
@@ -164,6 +164,7 @@ seat lookup, roles, alerts); with them it gets smarter.
 | Ask mode (`/ask`) | Gemini embeddings + Groq/Gemini chat | when a student asks | answers from your notes, with the source file |
 | Auto-filing uploads | Groq/Gemini chat | upload with no caption | staff just send the file; it gets a title + category |
 | Notice translation | Groq/Gemini chat | one call per `/notice` | each student reads it in Tamil/Telugu/Hindi/English |
+| Bus sheet reading | Gemini (switches model if busy) | once per `#bus` photo | every student gets their own bus row |
 | Exam calendar | Groq/Gemini chat (plain line reader as backup) | once per exam timetable upload | `/myexams` and the 7 PM reminders know every exam date |
 
 Safety: every AI call has a time limit and a per-minute budget, failures never crash the bot (it falls back to
@@ -176,6 +177,8 @@ The bot does three things by itself (India time). `/jobs` shows them; `/jobs run
 
 - **7 PM:** every student with an exam or a seat tomorrow gets a reminder in their language.
 - **Monday 9 AM:** each HOD, the dean and you get the weekly report.
+- **2:30 PM (college days):** if the day's bus sheet (`#bus` photos) isn't posted yet, admins get a reminder.
+- **5 PM:** the day before a public holiday, admins are asked whether college is closed.
 - **2 AM:** a backup of the whole database is sent to your private storage channel (`STORAGE_CHAT_ID`, the same
   one WhatsApp uses), or to you if it isn't set. Files themselves are safe on Telegram anyway.
 

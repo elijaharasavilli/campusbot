@@ -197,20 +197,31 @@ class AI:
 
     # ------------------------------------------------------------------ OCR (photos and scanned PDFs)
     def ocr(self, data: bytes, mime: str) -> str | None:
+        return self._vision(data, mime, OCR_PROMPT, json_mode=False)
+
+    def vision_json(self, data: bytes, mime: str, prompt: str) -> dict | None:
+        """Read a picture and answer with a JSON object (used for the daily bus sheet). None if it can't."""
+        text = self._vision(data, mime, prompt, json_mode=True)
+        return parse_json(text or "")
+
+    def _vision(self, data: bytes, mime: str, prompt: str, json_mode: bool) -> str | None:
         if not self.can_ocr or not data or len(data) > 19 * 1024 * 1024:
             return None
+        config: dict = {"temperature": 0, "thinkingConfig": {"thinkingLevel": "low"}}  # copying, not thinking
+        if json_mode:
+            config["responseMimeType"] = "application/json"
         payload = {
             "contents": [{"parts": [{"inline_data": {"mime_type": mime or "image/jpeg",
                                                      "data": base64.b64encode(data).decode()}},
-                                    {"text": OCR_PROMPT}]}],
-            "generationConfig": {"temperature": 0, "thinkingConfig": {"thinkingLevel": "low"}},  # copying, not thinking
+                                    {"text": prompt}]}],
+            "generationConfig": config,
         }
         # Google sometimes answers 503 "high demand" for one model: try the next Gemini model instead
         models = list(dict.fromkeys([self.cfg.ocr_model, *self.cfg.chat_models]))
         for model in models:
             route = f"gemini-ocr:{model}"
             url = f"{self.cfg.gemini_base}/v1beta/models/{model}:generateContent"
-            out = self._post(route, url, {"x-goog-api-key": self.cfg.gemini_key}, dict(payload),
+            out = self._post(route, url, {"x-goog-api-key": self.cfg.gemini_key}, json.loads(json.dumps(payload)),
                              timeout=self.cfg.slow_timeout, retry_without="thinkingConfig")
             if not out:
                 continue

@@ -105,7 +105,7 @@ def test_weekly_report_per_role(brain, today):
 # ------------------------------------------------------------------ schedule
 def test_due_once_per_period_and_inside_window(brain):
     s = brain.store
-    names = lambda now: [j.name for j in jobs.due(s, now)]  # noqa: E731
+    names = lambda now: [j.name for j in jobs.due(s, now) if j.name in ("reminder", "report", "backup")]  # noqa: E731
     mon = date(2026, 12, 7)
     assert names(at(mon, 18, 59)) == ["report", "backup"]  # Monday daytime: report window, no reminder yet
     assert names(at(mon, 1, 59)) == []
@@ -219,14 +219,14 @@ def test_scheduler_tick(brain, monkeypatch):
     real_sleep = asyncio.sleep
 
     async def stop_after_first(n):
-        if n == 60:
+        if n == tb.tick:
             raise asyncio.CancelledError
         await real_sleep(0)
     monkeypatch.setattr(asyncio, "sleep", stop_after_first)
     app = type("App", (), {"bot": None})()
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(tb.scheduler(app))
-    assert sorted(ran) == ["backup", "reminder", "report"]  # Monday 19:10: all three are due
+    assert sorted(ran) == ["backup", "holidayask", "reminder", "report"]  # Monday 19:10 (busremind's window is over)
     assert brain.store.get_setting("job_runs")["reminder"] == "2026-12-07"
 
 

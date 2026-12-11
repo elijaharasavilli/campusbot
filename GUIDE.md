@@ -19,6 +19,9 @@ That's it. The bot now knows your department and year, so you only get alerts me
   The bot answers in the language you typed in.
 - `/myseat`: your hall, row and seat for your **next** exam, as soon as the plan is uploaded (you also get a
   message by yourself). Plans for exams that are over are never shown.
+- 🚌 **College bus:** after your section, the bot asks your drop stop (type it, like `Porur`, and tap the right
+  one; add more stops if you need). Every day when the bus list is posted you get **your bus number with your row
+  of the list as a picture**. Type `bus` (or tap 🚌 My bus) any time. Not a bus student? Tap 🚶.
 - `/myexams`: your coming exams (and your seat for each, once the plan is out). Every evening before an exam
   you get a reminder by yourself, at 7 PM.
 - `/ask what are the topics in CN unit 3?`: answers only from uploaded notes, with the source file.
@@ -57,6 +60,16 @@ the date in the caption (`ESE seating 30.11`): once that day is over, the bot st
 
 **Text notice (no file):** `/notice CIA 1 postponed to Monday 10 AM`. Write it in any language; each student
 gets it translated into their own language (Tamil, Telugu, Hindi or English), with your original underneath.
+
+**Bus list (every college day, about 2 PM):** send the route sheet photos (all pages, as photos) with the caption
+`#bus`. The bot reads every row and, about a minute after the last photo, sends each student and staff member only
+their own bus (with their row cut out of the photo). Before that you can tap ⏸ Hold or 🚌 Send now.
+- Posted a wrong page? Post the corrected photo the same day: only the people whose bus changed get "🔁 Correction".
+- A sheet with an old date is NOT sent automatically; the bot asks you first.
+- Friday's sheet: the bot asks whether Saturday is a college day. Sunday is always off.
+- No bus (holiday, strike, rain): `/nobus` and pick how many days in a row. Students who type `bus` see
+  "No college bus today, back on …", and nobody is reminded to post a sheet.
+- The day before a public holiday the bot asks you whether college is closed.
 
 **Exam timetables:** upload them with `#tt` (e.g. `ESE timetable III CSE #tt`). The bot reads every exam date
 into the exam calendar; the card tells you how many it found ("found 6 exams, first CN on Thu 3 Dec FN").

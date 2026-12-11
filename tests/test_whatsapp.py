@@ -287,3 +287,12 @@ def test_webhook_routes(wa):
     assert client.post("/whatsapp", content=body, headers={"X-Hub-Signature-256": "sha256=bad"}).status_code == 403
     sig = "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
     assert client.post("/whatsapp", content=body, headers={"X-Hub-Signature-256": sig}).status_code == 200
+
+
+def test_bus_message_on_whatsapp_is_text(wa, store):
+    from campusbot.bus import BusPhoto
+
+    bot, graph, brain = wa
+    store.touch_user(UID, "Asha", "")
+    assert run(brain.outbox.deliver([(UID, "🚌 Bus 1A", BusPhoto("TGFILE", (0.1, 0.2)))]))["ok"] == 1
+    assert "Bus 1A" in graph.texts()

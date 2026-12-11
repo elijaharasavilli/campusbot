@@ -8,6 +8,7 @@ import hashlib
 import logging
 import threading
 import time
+from datetime import date
 from typing import Any
 
 from telegram import (
@@ -24,6 +25,8 @@ from telegram.constants import ChatType, ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
+from . import bus
+from .bus import BusPhoto
 from .core import (
     Brain,
     Button,
@@ -48,7 +51,7 @@ TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md")
 ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "setcat", "broadcast",
                   "addadmin", "removeadmin", "admins", "alias", "unalias", "aliases", "forget", "aistatus",
                   "studentview", "invite", "setrole", "removerole", "team", "notice", "deptcode", "exams", "sections",
-                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs"]
+                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs", "nobus"]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -145,6 +148,10 @@ class TelegramBot:
         self.brain = brain
         self.groups: dict[str, tuple[str, float]] = {}  # media_group_id -> (caption, time) for albums
         self.first_tick = 20.0  # seconds after start-up before the first scheduled-job check
+        self.tick = 15.0  # how often the scheduler looks for due jobs and finished bus sheets
+        self.crops: dict[tuple, str] = {}  # (sheet photo, row) -> Telegram file id of the cropped picture
+        self.photos: dict[str, bytes] = {}  # sheet photos downloaded for cropping (cleared often)
+        self.last_data: dict[str, bytes] = {}  # file bytes from read_text, picked up right after by on_file
 
     # ---------------------------------------------------------------- rendering
     async def render(self, update: Update, context: ContextTypes.DEFAULT_TYPE, replies: list[Reply]) -> None:
@@ -173,8 +180,8 @@ class TelegramBot:
                             "bot). An admin needs to upload it again.")
                 elif isinstance(r, (Notify, PersonalNotify)):
                     context.application.create_task(self.notify(context, r, chat_id))
-                elif isinstance(r, RunJob) and r.name == "backup":
-                    context.application.create_task(self.send_backup(context.bot, report_to=r.report_to))
+                elif isinstance(r, RunJob):
+                    context.application.create_task(self.run_job(context.bot, r))
             except Forbidden:
                 if update.effective_user:
                     await asyncio.to_thread(self.brain.store.mark_blocked, update.effective_user.id)
@@ -211,7 +218,9 @@ class TelegramBot:
         async def send(uid: int, text: str, doc) -> str:
             for _attempt in range(2):
                 try:
-                    if doc is not None:
+                    if isinstance(doc, BusPhoto):  # today's bus: the person's row cut out of the sheet as proof
+                        await self.send_bus_photo(bot, uid, text, doc)
+                    elif doc is not None:
                         await send_file(bot, uid, doc, fit_html(f"{text}\n\n{self.brain.caption(doc)}", 1024))
                     else:
                         for chunk in split_html(text, 4096):
@@ -227,6 +236,74 @@ class TelegramBot:
             return "fail"
 
         return send
+
+    async def send_bus_photo(self, bot, uid: int, text: str, photo: BusPhoto) -> None:
+        """Send the cropped row (uploaded once, then re-used by Telegram file id); the full photo if cropping fails."""
+        cache_key = (photo.file_id, photo.box)
+        sent_id = self.crops.get(cache_key)
+        caption = fit_html(text, 1024)
+        if sent_id:
+            await bot.send_photo(uid, photo=sent_id, caption=caption, parse_mode=ParseMode.HTML)
+            return
+        data = None
+        if photo.box:
+            try:
+                original = self.photos.get(photo.file_id)
+                if original is None:
+                    f = await bot.get_file(photo.file_id)
+                    original = bytes(await f.download_as_bytearray())
+                    self.photos[photo.file_id] = original
+                data = await asyncio.to_thread(bus.crop, original, list(photo.box))
+            except TelegramError as e:
+                log.info("could not download the bus sheet photo: %s", e)
+        msg = await bot.send_photo(uid, photo=data or photo.file_id, caption=caption, parse_mode=ParseMode.HTML)
+        try:
+            self.crops[cache_key] = msg.photo[-1].file_id
+        except (AttributeError, IndexError, TypeError):
+            pass
+        if len(self.photos) > 20:
+            self.photos.clear()
+        if len(self.crops) > 2000:
+            self.crops.clear()
+
+    async def send_bus(self, bot, force: bool = False, report_to: int = 0) -> None:
+        """Send each person their bus from the sheet pages waiting to go out."""
+        from . import jobs
+
+        today = jobs.now_local().date()
+        items, posters, summary = await asyncio.to_thread(bus.prepare, self.brain, today, force)
+        if not summary:
+            if report_to:
+                await bot.send_message(report_to, "🚌 There's no new bus sheet waiting to be sent.")
+            return
+        for uid in dict.fromkeys([*posters, *([report_to] if report_to else [])]):
+            try:
+                await bot.send_message(uid, summary, parse_mode=ParseMode.HTML)
+            except TelegramError:
+                pass
+        if items:
+            if "tg" not in self.brain.outbox.senders:
+                self.brain.outbox.register("tg", self.sender(bot))
+            counts = await self.brain.outbox.deliver(items, None)
+            log.info("bus alerts: %s", counts)
+
+    async def ask_holiday(self, bot) -> None:
+        """17:00 the day before a public holiday: ask the admins whether college is closed."""
+        from . import jobs
+
+        q = await asyncio.to_thread(bus.holiday_question, self.brain, jobs.now_local().date())
+        if not q:
+            return
+        who, day, name = q
+        d = date.fromisoformat(day)
+        buttons = [[Button("🏖 Holiday (no bus)", f"busday:holiday:{day}"), Button("🏫 College day", f"busday:college:{day}")],
+                   [Button("🏖 Holiday for more days…", f"nobusask:{day}")]]
+        text = f"📅 Tomorrow, <b>{d.strftime('%a %d %b')}</b>, is <b>{name}</b>. Is college closed?"
+        for uid in who:
+            try:
+                await bot.send_message(uid, text, parse_mode=ParseMode.HTML, reply_markup=markup(buttons))
+            except TelegramError:
+                pass
 
     async def notify(self, context: ContextTypes.DEFAULT_TYPE, n, report_to: int | None) -> None:
         if "tg" not in self.brain.outbox.senders:
@@ -287,8 +364,10 @@ class TelegramBot:
             return
         await self.render(update, context, await asyncio.to_thread(self.brain.button, user_of(update), q.data))
 
-    async def read_text(self, context: ContextTypes.DEFAULT_TYPE, info: FileInfo, chat_id: int | None) -> tuple[str, bool]:
-        """Text inside the file; photos and scanned PDFs are read by AI (if a Gemini key is set)."""
+    async def read_text(self, context: ContextTypes.DEFAULT_TYPE, info: FileInfo, chat_id: int | None,
+                        skip_ocr: bool = False) -> tuple[str, bool]:
+        """Text inside the file; photos and scanned PDFs are read by AI (if a Gemini key is set).
+        The downloaded bytes are kept in self.last_data[file_unique_id] for a moment (the bus sheet needs them)."""
         name = info.file_name.lower()
         is_image = info.kind == "photo" or info.mime.startswith("image/")
         is_pdf = name.endswith(".pdf") or info.mime == "application/pdf"
@@ -299,6 +378,9 @@ class TelegramBot:
             data = bytes(await tg_file.download_as_bytearray())
         except TelegramError as e:
             log.warning("download failed for %s: %s", info.file_name or info.kind, e)
+            return "", False
+        self.last_data[info.file_unique_id] = data
+        if skip_ocr:
             return "", False
         body = "" if is_image else await asyncio.to_thread(extract, data, info.file_name, info.mime)
         if (is_image or is_pdf) and len(body.strip()) < 80 and self.brain.ai.can_ocr:
@@ -336,8 +418,10 @@ class TelegramBot:
             return  # in class groups, admins save a file on purpose by adding a #hashtag to the caption
         chat_id = update.effective_chat.id if update.effective_chat else None
         dup = await asyncio.to_thread(self.brain.store.find_duplicate, info.file_unique_id)
-        body, ocr = ("", False) if dup else await self.read_text(context, info, chat_id)
-        replies = await asyncio.to_thread(self.brain.upload, user, info, caption, body, ocr)
+        sheet = bus.looks_like_sheet(caption, "")  # a #bus photo is read as a table, not as plain text
+        body, ocr = ("", False) if dup else await self.read_text(context, info, chat_id, skip_ocr=sheet)
+        data = self.last_data.pop(info.file_unique_id, None)
+        replies = await asyncio.to_thread(self.brain.upload, user, info, caption, body, ocr, data)
         await self.render(update, context, replies)
         saved = await asyncio.to_thread(self.brain.store.find_duplicate, info.file_unique_id)
         if saved and not dup:  # meaning-search vector in the background
@@ -365,6 +449,7 @@ class TelegramBot:
         for d in todo:
             info = FileInfo(d.file_id, d.file_unique_id, d.kind, d.file_name, d.mime, d.size)
             body, ocr = await self.read_text(context, info, None)
+            self.last_data.pop(info.file_unique_id, None)
             if body:
                 await asyncio.to_thread(self.brain.store.update_doc, d.id, body=body, ocr=ocr)
                 read += 1
@@ -392,6 +477,9 @@ class TelegramBot:
     async def on_myid(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         arg = " ".join(context.args or [])
         await self.render(update, context, await asyncio.to_thread(self.brain.myid, user_of(update), arg))
+
+    async def on_mybus(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.mybus, user_of(update)))
 
     async def on_myexams(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self.render(update, context, await asyncio.to_thread(self.brain.myexams, user_of(update)))
@@ -424,10 +512,17 @@ class TelegramBot:
         from . import jobs
 
         if job.name == "backup":
-            await self.send_backup(bot)
+            await self.send_backup(bot, report_to=getattr(job, "report_to", 0))
+            return
+        if job.name == "holidayask":
+            await self.ask_holiday(bot)
+            return
+        if job.name == "bus":
+            await self.send_bus(bot, force=True, report_to=getattr(job, "report_to", 0))
             return
         today = jobs.now_local().date()
-        build = jobs.reminder_items if job.name == "reminder" else jobs.report_items
+        build = {"reminder": jobs.reminder_items, "report": jobs.report_items,
+                 "busremind": jobs.bus_reminder_items}[job.name]
         items = await asyncio.to_thread(build, self.brain, today)
         if not items:
             return
@@ -450,6 +545,7 @@ class TelegramBot:
         await asyncio.sleep(self.first_tick)
         while True:
             try:
+                await self.send_bus(app.bot)  # a bus sheet album that finished arriving goes out now
                 for job in await asyncio.to_thread(jobs.due, self.brain.store):
                     await asyncio.to_thread(jobs.mark_done, self.brain.store, job)  # first, so it never repeats
                     log.info("running scheduled job %s", job.name)
@@ -458,7 +554,7 @@ class TelegramBot:
                 raise
             except Exception:  # noqa: BLE001 - a scheduled job must never take the bot down
                 log.exception("scheduled job failed")
-            await asyncio.sleep(60)
+            await asyncio.sleep(self.tick)
 
     async def post_shutdown(self, app: Application) -> None:
         task = getattr(self, "_scheduler_task", None)
@@ -495,7 +591,8 @@ class TelegramBot:
 
     async def post_init(self, app: Application) -> None:
         cmds = [BotCommand("start", "Menu"), BotCommand("latest", "Newest files"),
-                BotCommand("myseat", "My exam seat"), BotCommand("myexams", "My coming exams"), BotCommand("ask", "Ask a question about the notes"),
+                BotCommand("myseat", "My exam seat"), BotCommand("myexams", "My coming exams"),
+                BotCommand("mybus", "My bus today"), BotCommand("ask", "Ask a question about the notes"),
                 BotCommand("alerts", "Class alerts on/off"), BotCommand("myid", "My ID number"),
                 BotCommand("find", "Search: /find cn qb"), BotCommand("help", "How to use")]
         try:
@@ -532,6 +629,7 @@ class TelegramBot:
         app.add_handler(CommandHandler("myid", self.on_myid))
         app.add_handler(CommandHandler("myseat", self.on_myseat))
         app.add_handler(CommandHandler("myexams", self.on_myexams))
+        app.add_handler(CommandHandler(["mybus", "bus"], self.on_mybus))
         app.add_handler(CommandHandler("ask", self.on_ask))
         app.add_handler(CommandHandler("reindex", self.on_reindex))
         app.add_handler(CommandHandler(ADMIN_COMMANDS, self.on_admin_command))

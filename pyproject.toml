@@ -1,6 +1,6 @@
 [project]
 name = "campusbot"
-version = "3.3.0"
+version = "3.4.0"
 description = "Telegram bot that puts every college file (question banks, seating, timetables, notes) one search away."
 requires-python = ">=3.11"
 

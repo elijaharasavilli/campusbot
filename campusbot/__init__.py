@@ -1,3 +1,3 @@
 """CampusBot: one place for every college file. Admins upload, students search and download."""
 
-__version__ = "3.3.0"
+__version__ = "3.4.0"

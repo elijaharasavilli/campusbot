@@ -118,6 +118,52 @@ T: dict[str, dict[str, str]] = {
         "te": "📅 రాబోయే పరీక్షలు ఇంకా లేవు. పరీక్షల టైమ్‌టేబుల్ అప్‌లోడ్ అయ్యాక ఇక్కడ కనిపిస్తాయి, ముందు రోజు సాయంత్రం గుర్తుచేస్తాను.",
         "hi": "📅 अभी कोई आने वाली परीक्षा नहीं मिली। परीक्षा टाइमटेबल अपलोड होते ही यहाँ दिखेंगी और एक दिन पहले शाम को याद दिलाऊँगा।",
     },
+    "bus_ask": {
+        "en": "🚌 Do you take the college bus? Type the stop where you get down (like <code>Porur</code>). You can add more than one stop.",
+        "ta": "🚌 கல்லூரி பஸ்ஸில் செல்கிறீர்களா? நீங்கள் இறங்கும் நிறுத்தத்தை தட்டச்சு செய்யுங்கள் (எ.கா. <code>Porur</code>). ஒன்றுக்கு மேற்பட்டவை சேர்க்கலாம்.",
+        "te": "🚌 కాలేజీ బస్సులో వెళ్తారా? మీరు దిగే స్టాప్ టైప్ చేయండి (ఉదా. <code>Porur</code>). ఒకటి కంటే ఎక్కువ స్టాప్‌లు జోడించవచ్చు.",
+        "hi": "🚌 क्या आप कॉलेज बस से जाते हैं? जिस स्टॉप पर उतरते हैं वह लिखें (जैसे <code>Porur</code>)। एक से ज़्यादा स्टॉप जोड़ सकते हैं।",
+    },
+    "bus_pick": {"en": "🚌 Which one is your stop?", "ta": "🚌 உங்கள் நிறுத்தம் எது?", "te": "🚌 మీ స్టాప్ ఏది?",
+                 "hi": "🚌 आपका स्टॉप कौन-सा है?"},
+    "bus_saved": {
+        "en": "✅ Your stops: <b>{stops}</b>\nEvery day when the bus sheet is posted, I'll send you your bus. Type another stop to add it.",
+        "ta": "✅ உங்கள் நிறுத்தங்கள்: <b>{stops}</b>\nதினமும் பஸ் பட்டியல் வந்ததும் உங்கள் பஸ்ஸை அனுப்புவேன். மேலும் சேர்க்க இன்னொரு நிறுத்தத்தை தட்டச்சு செய்யுங்கள்.",
+        "te": "✅ మీ స్టాప్‌లు: <b>{stops}</b>\nప్రతిరోజూ బస్ లిస్ట్ రాగానే మీ బస్ పంపుతాను. ఇంకో స్టాప్ జోడించడానికి టైప్ చేయండి.",
+        "hi": "✅ आपके स्टॉप: <b>{stops}</b>\nरोज़ बस लिस्ट आते ही आपकी बस भेज दूँगा। और स्टॉप जोड़ने के लिए उसका नाम लिखें।",
+    },
+    "bus_not_rider": {
+        "en": "🚶 OK, no college bus for you. Changed your mind? /mybus",
+        "ta": "🚶 சரி, உங்களுக்கு கல்லூரி பஸ் இல்லை. மாற்ற வேண்டுமா? /mybus",
+        "te": "🚶 సరే, మీకు కాలేజీ బస్ లేదు. మార్చాలా? /mybus",
+        "hi": "🚶 ठीक है, आप कॉलेज बस नहीं लेते। बदलना है? /mybus",
+    },
+    "bus_head": {"en": "🚌 <b>Your bus · {day}</b>{drop}", "ta": "🚌 <b>உங்கள் பஸ் · {day}</b>{drop}",
+                 "te": "🚌 <b>మీ బస్ · {day}</b>{drop}", "hi": "🚌 <b>आपकी बस · {day}</b>{drop}"},
+    "bus_correction": {"en": "🔁 <b>Correction!</b>", "ta": "🔁 <b>திருத்தம்!</b>", "te": "🔁 <b>సవరణ!</b>",
+                       "hi": "🔁 <b>सुधार!</b>"},
+    "bus_line": {"en": "📍 {stop} → <b>Bus {bus}</b> ({route} route)", "ta": "📍 {stop} → <b>பஸ் {bus}</b> ({route} வழி)",
+                 "te": "📍 {stop} → <b>బస్ {bus}</b> ({route} రూట్)", "hi": "📍 {stop} → <b>बस {bus}</b> ({route} रूट)"},
+    "bus_also": {"en": " · also Bus {buses}", "ta": " · பஸ் {buses} கூட", "te": " · బస్ {buses} కూడా",
+                 "hi": " · बस {buses} भी"},
+    "bus_missing": {"en": "📍 {stop}: not on today's sheet.", "ta": "📍 {stop}: இன்றைய பட்டியலில் இல்லை.",
+                    "te": "📍 {stop}: ఈరోజు లిస్ట్‌లో లేదు.", "hi": "📍 {stop}: आज की लिस्ट में नहीं है।"},
+    "bus_near": {"en": " Nearest: Bus {buses}", "ta": " அருகில்: பஸ் {buses}", "te": " దగ్గరలో: బస్ {buses}",
+                 "hi": " पास में: बस {buses}"},
+    "bus_changed": {"en": "⚠️ <b>Changed!</b> Yesterday: Bus {old}", "ta": "⚠️ <b>மாறியுள்ளது!</b> நேற்று: பஸ் {old}",
+                    "te": "⚠️ <b>మారింది!</b> నిన్న: బస్ {old}", "hi": "⚠️ <b>बदल गई!</b> कल: बस {old}"},
+    "bus_holiday": {
+        "en": "🏖 No college bus today. Back on <b>{back}</b>.",
+        "ta": "🏖 இன்று கல்லூரி பஸ் இல்லை. மீண்டும் <b>{back}</b> அன்று.",
+        "te": "🏖 ఈరోజు కాలేజీ బస్ లేదు. మళ్ళీ <b>{back}</b> నుండి.",
+        "hi": "🏖 आज कॉलेज बस नहीं है। फिर <b>{back}</b> से।",
+    },
+    "bus_not_yet": {
+        "en": "🚌 Today's bus sheet isn't posted yet. I'll send your bus ({stops}) as soon as it is.",
+        "ta": "🚌 இன்றைய பஸ் பட்டியல் இன்னும் வரவில்லை. வந்தவுடன் உங்கள் பஸ்ஸை ({stops}) அனுப்புவேன்.",
+        "te": "🚌 ఈరోజు బస్ లిస్ట్ ఇంకా రాలేదు. రాగానే మీ బస్ ({stops}) పంపుతాను.",
+        "hi": "🚌 आज की बस लिस्ट अभी नहीं आई। आते ही आपकी बस ({stops}) भेज दूँगा।",
+    },
     "seat_check": {"en": "Always double-check with the notice board.", "ta": "நோட்டீஸ் போர்டிலும் சரிபார்க்கவும்.",
                    "te": "నోటీస్ బోర్డ్‌లో కూడా చెక్ చేయండి.", "hi": "नोटिस बोर्ड पर भी ज़रूर देखें।"},
     "seat_alert": {
@@ -182,16 +228,16 @@ T: dict[str, dict[str, str]] = {
                 "hi": "🔔 क्लास अलर्ट चालू हैं।"},
     "help": {
         "en": "<b>How to use</b>\n🔎 Type what you need: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
-              "Any language is fine.\n🪑 Type your ID to find your exam seat (/myseat).\n📅 /myexams your coming exams.\n🤖 /ask a question about the notes.\n"
+              "Any language is fine.\n🪑 Type your ID to find your exam seat (/myseat).\n📅 /myexams your coming exams.\n🚌 /mybus today's bus (type <code>bus</code>).\n🤖 /ask a question about the notes.\n"
               "🆕 /latest newest files · 🔔 /alerts class alerts on/off · 🪪 /myid change your ID",
         "ta": "<b>பயன்படுத்தும் முறை</b>\n🔎 தேவையானதைத் தட்டச்சு செய்யுங்கள்: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
-              "எந்த மொழியும் பரவாயில்லை.\n🪑 தேர்வு இருக்கைக்கு உங்கள் ID-ஐ அனுப்புங்கள் (/myseat).\n📅 /myexams உங்கள் வரும் தேர்வுகள்.\n🤖 /ask குறிப்புகளைப் பற்றி கேளுங்கள்.\n"
+              "எந்த மொழியும் பரவாயில்லை.\n🪑 தேர்வு இருக்கைக்கு உங்கள் ID-ஐ அனுப்புங்கள் (/myseat).\n📅 /myexams உங்கள் வரும் தேர்வுகள்.\n🚌 /mybus இன்றைய பஸ் (<code>bus</code> என தட்டச்சு).\n🤖 /ask குறிப்புகளைப் பற்றி கேளுங்கள்.\n"
               "🆕 /latest புதிய கோப்புகள் · 🔔 /alerts அறிவிப்புகள் · 🪪 /myid ID மாற்ற",
         "te": "<b>ఎలా వాడాలి</b>\n🔎 కావలసింది టైప్ చేయండి: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
-              "ఏ భాష అయినా పర్వాలేదు.\n🪑 పరీక్ష సీటు కోసం మీ ID పంపండి (/myseat).\n📅 /myexams మీ రాబోయే పరీక్షలు.\n🤖 /ask నోట్స్ గురించి అడగండి.\n"
+              "ఏ భాష అయినా పర్వాలేదు.\n🪑 పరీక్ష సీటు కోసం మీ ID పంపండి (/myseat).\n📅 /myexams మీ రాబోయే పరీక్షలు.\n🚌 /mybus ఈరోజు బస్ (<code>bus</code> అని టైప్).\n🤖 /ask నోట్స్ గురించి అడగండి.\n"
               "🆕 /latest కొత్త ఫైళ్లు · 🔔 /alerts అలర్ట్‌లు · 🪪 /myid ID మార్చండి",
         "hi": "<b>कैसे इस्तेमाल करें</b>\n🔎 जो चाहिए लिखें: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>। "
-              "कोई भी भाषा चलेगी।\n🪑 परीक्षा सीट के लिए अपना ID भेजें (/myseat)।\n📅 /myexams आपकी आने वाली परीक्षाएँ।\n🤖 /ask नोट्स के बारे में पूछें।\n"
+              "कोई भी भाषा चलेगी।\n🪑 परीक्षा सीट के लिए अपना ID भेजें (/myseat)।\n📅 /myexams आपकी आने वाली परीक्षाएँ।\n🚌 /mybus आज की बस (<code>bus</code> लिखें)।\n🤖 /ask नोट्स के बारे में पूछें।\n"
               "🆕 /latest नई फ़ाइलें · 🔔 /alerts अलर्ट · 🪪 /myid ID बदलें",
     },
     "expired": {"en": "That button is out of date.", "ta": "அந்த பொத்தான் பழையது.", "te": "ఆ బటన్ పాతది.", "hi": "यह बटन पुराना है।"},

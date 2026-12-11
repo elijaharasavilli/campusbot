@@ -11,7 +11,7 @@ their own exam room, without asking anyone in a group.
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0b0b0c?logo=python&logoColor=C6F432)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-C6F432?labelColor=0b0b0c&logo=telegram)
 ![WhatsApp](https://img.shields.io/badge/WhatsApp-Cloud%20API-C6F432?labelColor=0b0b0c&logo=whatsapp)
-![Tests](https://img.shields.io/badge/tests-167%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-187%20passing-C6F432?labelColor=0b0b0c)
 ![Search](https://img.shields.io/badge/search%20benchmark-29%2F30%20without%20AI-C6F432?labelColor=0b0b0c)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-C6F432?labelColor=0b0b0c)
 
@@ -36,6 +36,14 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
 - 🪑 **Your seat comes to you:** when a seating plan is uploaded, every student gets a personal message with their
   own hall, row and seat ("Lecture Hall 8 · Row 5 · Seat 34"), read from the real two-halls-per-page PDF tables.
   `/myseat` any time, or type any roll number to look one up.
+- 🚌 **Your bus, every day:** bus numbers change daily, your stop doesn't. Set your stop once (several allowed);
+  when an admin posts the day's route-sheet photos with `#bus`, the AI reads the table and every student (and staff
+  member) gets their own bus within a minute, with **their row cut out of the photo** as proof. "⚠️ Changed!
+  Yesterday: 1A" when it differs; a corrected sheet only messages the people whose bus changed; a stop that isn't on
+  today's sheet gets the nearest buses. Type `bus` or tap 🚌 My bus any time.
+- 🏖 **Holidays handled:** `/nobus` asks "how many days?"; on Friday the admin is asked if Saturday is a college
+  day; the day before a public holiday (Tamil Nadu list built in) admins are asked if college is closed; if no
+  sheet is posted by 2:30 PM on a college day, admins get a reminder.
 - ⏰ **Reminded the evening before:** at 7 PM every student gets tomorrow's exams and their own seat, in their
   language ("நாளை, Thu 3 Dec: 📝 Computer Networks (FN) · 🪑 Lecture Hall 8 · Row 5 · Seat 34").
 - 📅 `/myexams`: the exam calendar, read automatically from the exam timetables staff upload (AI, with a plain
@@ -179,7 +187,7 @@ python -m campusbot
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                    # 167 tests on SQLite
+pytest                                    # 187 tests on SQLite
 CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
 ```
 
@@ -193,6 +201,8 @@ The tests cover:
 - roles, invites and scopes; student ID parsing; class and combined-class audiences, notices and personal seat alerts
 - seating plans: hall/row/seat from a real-format two-halls-per-page table, exam dates, finished exams never shown
 - the AI features with a fake model: notice translation, auto-filing uploads; every command in the help is wired up
+- the bus: stop matching (typos, "BUS STOP" suffixes, one stop on two buses), cutting rows out of a sheet photo by
+  its table lines, the 40-second album wait, corrections, old-date protection, holidays and the reminders
 - scheduled jobs: exam calendar reading, evening reminders, weekly reports, backup + restore (SQLite and Postgres),
   the scheduler's once-per-day rule, and cloud mode running the start-up work
 - the four languages (every text exists in all four, replies follow the message language)

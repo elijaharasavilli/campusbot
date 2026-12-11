@@ -3,6 +3,8 @@
   reminder  every evening (19:00): each student gets tomorrow's exams and their seat
   report    every Monday (09:00): each HOD / the dean / the owner gets the week's numbers
   backup    every night (02:00): the whole database, gzipped, sent to the storage channel (or the owner)
+  busremind 14:30 on college days: admins are reminded if the day's bus sheet isn't posted yet
+  holidayask 17:00 the day before a public holiday: admins are asked whether college is closed
 
 A job runs once per day (once per week for the report). If the server was asleep at the exact time, it runs when it
 wakes up, as long as it's still inside the job's window (a reminder at 23:30 would be useless, so it stops at 22:30).
@@ -34,6 +36,8 @@ JOBS = (
     Job("reminder", time(19, 0), time(22, 30), None, "⏰ Exam reminders (evening before)"),
     Job("report", time(9, 0), time(21, 0), 0, "📊 Weekly report to HODs/dean (Monday)"),
     Job("backup", time(2, 0), time(23, 59), None, "💾 Database backup (every night)"),
+    Job("busremind", time(14, 30), time(16, 0), None, "🚌 Remind admins if no bus sheet by 2:30 PM"),
+    Job("holidayask", time(17, 0), time(21, 0), None, "📅 Ask admins the day before a public holiday"),
 )
 
 
@@ -244,3 +248,9 @@ def backup_target(brain) -> int:
 
 def backup_name(now: datetime | None = None) -> str:
     return f"campusbot-backup-{(now or now_local()).strftime('%Y-%m-%d-%H%M')}.json.gz"
+
+
+def bus_reminder_items(brain, today: date) -> list[tuple[int, str, None]]:
+    from .bus import no_sheet_reminder
+
+    return no_sheet_reminder(brain, today)

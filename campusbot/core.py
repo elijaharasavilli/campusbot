@@ -9,7 +9,9 @@ import threading
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
+from . import bus
 from .ai import AI
 from .ask import AskIndex
 from .config import Settings
@@ -129,6 +131,7 @@ LATEST = "🆕 Latest"
 ALERTS = "🔔 Alerts"
 HELP = "ℹ️ Help"
 PROFILE = "🪪 My ID"
+MYBUS = "🚌 My bus"
 MISS_ALERT_AT = 3  # tell admins when this many searches for the same thing found nothing
 
 
@@ -192,6 +195,8 @@ class Brain:
         self.limiter = RateLimiter(settings.rate_per_min)
         self.last_query: OrderedDict[int, str] = OrderedDict()  # per user, for paging and learning
         self.pending_rename: dict[int, tuple[int, float]] = {}  # admin id -> (doc id, when) waiting for a title
+        self.pending_bus: dict[int, float] = {}  # user id -> when we asked for their bus stop
+        self.bus_lock = threading.Lock()  # album photos arrive in parallel
         self.student_view: set[int] = set()  # admins currently testing as a student
         self._lock = threading.Lock()
         self._admins: set[int] = set()
@@ -253,10 +258,11 @@ class Brain:
 
     # ------------------------------------------------------------------ menus & helpers
     def keyboard(self) -> list[list[str]]:
-        labels = [c.label for c in self.s.categories]
+        labels = [c.label for c in self.s.categories if c.key != "bus"]
         rows = [labels[i:i + 2] for i in range(0, len(labels), 2)]
-        rows.append([LATEST, ALERTS])
-        rows.append([PROFILE, HELP])
+        rows.append([MYBUS, LATEST])
+        rows.append([ALERTS, PROFILE])
+        rows.append([HELP])
         return rows
 
     def caption(self, d: Doc) -> str:
@@ -361,6 +367,111 @@ class Brain:
             return [Text(t("ask_id", self.lang(user)))]
         return self._seat(user, p.student_id, p.student_id) or []
 
+    # ------------------------------------------------------------------ college bus
+    def mybus(self, user: User) -> list[Reply]:
+        self.store.touch_user(user.id, user.name, user.username)
+        p = self.store.profile(user.id)
+        lang = self.lang(user)
+        if not p.stops and p.bus_stops != "-":
+            self.pending_bus[user.id] = time.monotonic()
+            return [Text(t("bus_ask", lang), [[Button("🚶 No college bus", "bsx")]])]
+        rows = [[Button("➕ Add a stop", "bsa"), Button("🗑 Change stops", "bsc")]]
+        if p.bus_stops != "-":
+            rows.append([Button("🚶 I don't take the bus", "bsx")])
+        return [Text(bus.today_for(self, user.id, local_today()), rows)]
+
+    def bus_stop_input(self, user: User, text: str) -> list[Reply]:
+        lang = self.lang(user)
+        self.last_query[user.id] = text  # for the "it's a search" button
+        options = bus.suggest(self.store, text, local_today())
+        if not options:
+            found = self.finder.find(text, self._profile(user), use_ai=False)
+            if found.kind in ("exact", "list"):  # they're looking for a file, not answering the bus question
+                return self.search(user, text, 0)
+            typed = bus.pretty(text)[:50]
+            return [Text(f"📍 <b>{esc(typed)}</b>?", [[Button("✅ Save as my bus stop", f"bs:{typed}")],
+                                                       [Button("🔎 No, search files", "sx")]])]
+        if len(options) == 1 and bus.key(options[0]) == bus.key(text):
+            return self.add_bus_stop(user, options[0])
+        rows = [[Button(o[:40], f"bs:{o[:50]}")] for o in options[:8]]
+        rows.append([Button(f"✍️ Use \"{bus.pretty(text)[:30]}\"", f"bs:{bus.pretty(text)[:50]}")])
+        rows.append([Button("🔎 No, search files", "sx")])
+        return [Text(t("bus_pick", lang), rows)]
+
+    def add_bus_stop(self, user: User, stop: str) -> list[Reply]:
+        stop = re.sub(r"[|]", " ", stop).strip()[:60]
+        if not stop:
+            return [Text(t("bus_ask", self.lang(user)))]
+        p = self.store.profile(user.id)
+        stops = [s for s in p.stops if bus.key(s) != bus.key(stop)] + [stop]
+        stops = stops[-5:]
+        self.store.set_profile(user.id, bus_stops="|".join(stops))
+        self.pending_bus[user.id] = time.monotonic()  # they can type one more
+        shown = ", ".join(bus.pretty(s) for s in stops)
+        return [Toast("✓"), Text(t("bus_saved", self.lang(user), stops=esc(shown)),
+                                 [[Button("✅ Done", "bsd"), Button("🗑 Change stops", "bsc")]])]
+
+    def _nobus_picker(self, start: date) -> Text:
+        rows = [[Button(f"{n} day{'s' if n > 1 else ''}", f"nobus:{n}:{start.isoformat()}") for n in (1, 2, 3)],
+                [Button(f"{n} days", f"nobus:{n}:{start.isoformat()}") for n in (4, 5, 7)],
+                [Button("🏫 No, there IS college", f"busday:college:{start.isoformat()}")]]
+        return Text(f"🏖 No college bus from <b>{start.strftime('%a %d %b')}</b>. How many days in a row "
+                    "(including weekends)?", rows)
+
+    def nobus(self, user: User, arg: str) -> list[Reply]:
+        today = local_today()
+        a = (arg or "").strip().lower()
+        start = today + timedelta(days=1) if a.startswith("tomorrow") else today
+        d = bus.parse_date_arg(a, today)
+        if d:
+            start = d
+        m = re.search(r"\b(\d{1,2})\s*(day|days)?\b", a) if not d else None
+        if m and not d:
+            n = int(m.group(1))
+            days = bus.set_days(self.store, start, n, "holiday")
+            back = bus.reopen_day(self.store, days[-1])
+            return [Text(f"🏖 No bus from <b>{start.strftime('%a %d %b')}</b> for {n} day(s)"
+                         + (f"; back on <b>{back.strftime('%a %d %b')}</b>." if back else "."))]
+        return [self._nobus_picker(start)]
+
+    def _bus_upload(self, user: User, f: FileInfo, caption: str, data: bytes | None, audience: str) -> list[Reply]:
+        """An admin posted a page of the day's bus sheet: read it, save it, and send everyone their bus (~40 s later,
+        when the rest of the album is in)."""
+        today = local_today()
+        if not data or not (f.kind == "photo" or f.mime.startswith("image/")):
+            return [Text("🚌 Send the bus sheet as <b>photos</b> (not a file) with <code>#bus</code>.")]
+        page = bus.read_page(self.ai, data, f.mime or "image/jpeg", today)
+        if page is None:
+            return [Text("⚠️ I couldn't read this bus sheet photo (the AI needs a Gemini key and a clear photo). "
+                         "Check /aistatus, or send the photo again.")]
+        bus.place_rows(data, page.rows)
+        body = "\n".join(f"{r['sno']} {r['destination']}: {', '.join(r['stops'])} - BUS {r['bus']}" for r in page.rows)
+        day = date.fromisoformat(page.date) if page.date else today
+        with self.bus_lock:
+            d = self.store.add_doc(file_id=f.file_id, file_unique_id=f.file_unique_id, kind=f.kind,
+                                   file_name=f.file_name or "", mime=f.mime or "", size=f.size or 0,
+                                   title=f"Bus routes {day.strftime('%d %b')} (S.No {page.rows[0]['sno']}–"
+                                         f"{page.rows[-1]['sno']})", category="bus", tags="bus route",
+                                   body=body, uploaded_by=user.id, ocr=True, audience=audience)
+            self.store.add_bus_page(d.id, f.file_id, user.id, page.date, page.drop_time, page.rows)
+            pages = self.store.bus_pages()
+        total = sum(len(p["rows"]) for p in pages)
+        cropped = sum(1 for r in page.rows if r.get("box"))
+        lines = [f"🚌 Bus sheet read: <b>{len(page.rows)}</b> routes (S.No {page.rows[0]['sno']}–{page.rows[-1]['sno']})"
+                 + (f" · dated {day.strftime('%a %d %b')}" if page.date else "")
+                 + (f" · drop {esc(page.drop_time)}" if page.drop_time else ""),
+                 f"Waiting to send: {total} routes from {len(pages)} photo(s).",
+                 "Everyone gets their own bus in about a minute (once all your photos are in)."]
+        if cropped < len(page.rows):
+            lines.append(f"(For {len(page.rows) - cropped} row(s) I'll send the full photo instead of a cut-out.)")
+        out: list[Reply] = [Text("\n".join(lines), [[Button("🚌 Send now", "bus:send"), Button("⏸ Hold", "bus:hold")]])]
+        if day.weekday() == 4 and not bus.day_status(self.store, day + timedelta(days=1)):  # Friday's sheet
+            sat = (day + timedelta(days=1)).isoformat()
+            out.append(Text("📅 Is tomorrow, <b>Saturday</b>, a college day?",
+                            [[Button("🏫 Yes, college", f"busday:college:{sat}"),
+                              Button("🏖 No, holiday", f"busday:holiday:{sat}")]]))
+        return out
+
     def myexams(self, user: User) -> list[Reply]:
         from .jobs import my_exams_text
 
@@ -382,7 +493,9 @@ class Brain:
             if parts[1] == "report":
                 items = jobs.report_items(self, today)
                 return [Text(f"📊 Sending the weekly report to {len(items)} person(s)…"), PersonalNotify(items)]
-            return [Text("💾 Making a backup now…"), RunJob("backup", user.id)]
+            if parts[1] == "backup":
+                return [Text("💾 Making a backup now…"), RunJob("backup", user.id)]
+            return [Text(f"▶️ Running {esc(names[parts[1]].label)} now…"), RunJob(parts[1], user.id)]
         if len(parts) == 2 and parts[0] in names and re.fullmatch(r"\d{1,2}:\d{2}", parts[1]):
             h, m = map(int, parts[1].split(":"))
             if h > 23 or m > 59:
@@ -428,6 +541,8 @@ class Brain:
             "👥 <b>Combined classes:</b> <code>/combine cnlab = 3rd year CSE-A, 3rd year CYS-A</code>, then "
             "<code>#cnlab</code> in a caption or <code>/notice #cnlab …</code> · /groups · /uncombine cnlab",
             "📊 /classstats: how many of your students joined, by class and section",
+            "🚌 <b>Bus:</b> post the day's route sheet photos with <code>#bus</code>: everyone gets their own bus "
+            "(with their row cut out of the photo). <code>/nobus</code> for holidays (asks how many days).",
             "📅 Upload an exam timetable (#tt): the bot reads the dates into the exam calendar (/myexams) and "
             "reminds each student the evening before, with their seat.",
             "",
@@ -460,6 +575,13 @@ class Brain:
                 return [Text("OK, the title was not changed.")]
             if time.monotonic() - when < 300:  # only within 5 minutes of pressing Rename
                 return self._rename(doc_id, text)
+        if text == MYBUS or bus.norm(text) in bus.BUS_WORDS or text.strip().lower() in bus.BUS_WORDS:
+            self.pending_bus.pop(user.id, None)
+            return self.mybus(user)
+        if user.id in self.pending_bus:
+            if time.monotonic() - self.pending_bus[user.id] < 900 and not looks_like_id(text):
+                return self.bus_stop_input(user, text)
+            self.pending_bus.pop(user.id, None)
         m = re.fullmatch(r"(?i)join\s+([A-Za-z0-9]{4,12})", text)
         if m:
             return self.join(user, m.group(1))
@@ -700,7 +822,56 @@ class Brain:
                 sec = "" if parts[1] == "-" else parts[1][:3].upper()
                 p = self.store.set_profile(user.id, section=sec)
                 label = Klass(p.branch, p.year, p.section).label if p.branch else "-"
-                return [Toast("✓"), Text(t("class_saved", self.lang(user), cls=esc(label)), edit=True)]
+                out: list[Reply] = [Toast("✓"), Text(t("class_saved", self.lang(user), cls=esc(label)), edit=True)]
+                if not p.bus_stops:  # setup step 2 (once): which stop do they get down at?
+                    self.pending_bus[user.id] = time.monotonic()
+                    out.append(Text(t("bus_ask", self.lang(user)), [[Button("🚶 No college bus", "bsx")]]))
+                return out
+            if kind == "bs":  # picked a stop from the suggestions
+                return self.add_bus_stop(user, ":".join(parts[1:]))
+            if kind == "sx":  # "it was a search, not my bus stop"
+                q = self.last_query.get(user.id)
+                return self.search(user, q, 0) if q else [Toast("Please type it again.")]
+            if kind == "bsd":
+                self.pending_bus.pop(user.id, None)
+                p = self.store.profile(user.id)
+                shown = ", ".join(bus.pretty(x) for x in p.stops)
+                return [Toast("✅"), Text(t("bus_saved", self.lang(user), stops=esc(shown)).split("\n")[0] + " 🚌",
+                                          edit=True)]
+            if kind == "bsx":
+                self.pending_bus.pop(user.id, None)
+                self.store.set_profile(user.id, bus_stops="-")
+                return [Toast("🚶"), Text(t("bus_not_rider", self.lang(user)), edit=True)]
+            if kind == "bsc":
+                self.store.set_profile(user.id, bus_stops="")
+                self.pending_bus[user.id] = time.monotonic()
+                return [Toast("🗑"), Text(t("bus_ask", self.lang(user)), [[Button("🚶 No college bus", "bsx")]],
+                                          edit=True)]
+            if kind == "bsa":
+                self.pending_bus[user.id] = time.monotonic()
+                return [Toast("➕"), Text(t("bus_ask", self.lang(user)))]
+            if kind == "bus" and self.is_admin(user.id):  # the admin's bus sheet card
+                if parts[1] == "send":
+                    return [Toast("🚌 Sending…"), RunJob("bus", user.id)]
+                if parts[1] == "hold":
+                    self.store.set_bus_page_status([p["doc_id"] for p in self.store.bus_pages()], "held")
+                    return [Toast("⏸ Held"), Text("⏸ Held. Nothing was sent. Post corrected photos, or tap "
+                                                 "🚌 Send now on the card when it's right.")]
+            if kind == "busday" and self.is_admin(user.id):
+                status, day = parts[1], ":".join(parts[2:])
+                bus.set_days(self.store, date.fromisoformat(day), 1, status)
+                word = "a college day 🏫" if status == "college" else "a holiday 🏖 (no bus reminders)"
+                return [Toast("✓"), Text(f"✅ {date.fromisoformat(day).strftime('%a %d %b')} is {word}.", edit=True)]
+            if kind == "nobusask" and self.is_admin(user.id):
+                return [Toast("📅"), self._nobus_picker(date.fromisoformat(parts[1]))]
+            if kind == "nobus" and self.is_admin(user.id):
+                n, start = int(parts[1]), date.fromisoformat(parts[2])
+                days = bus.set_days(self.store, start, n, "holiday")
+                back = bus.reopen_day(self.store, days[-1])
+                return [Toast("🏖"), Text(f"🏖 No bus from <b>{start.strftime('%a %d %b')}</b> for {n} day(s). "
+                                          "I won't remind anyone to post a sheet"
+                                          + (f"; back on <b>{back.strftime('%a %d %b')}</b>." if back else "."),
+                                          edit=True)]
             if kind == "mute":
                 p = self.store.profile(user.id)
                 self.store.set_profile(user.id, muted=not p.muted)
@@ -816,7 +987,8 @@ class Brain:
         return self.store.has_older_version(d.id)
 
     # ------------------------------------------------------------------ uploads (admins)
-    def upload(self, user: User, f: FileInfo, caption: str, body: str = "", ocr: bool = False) -> list[Reply]:
+    def upload(self, user: User, f: FileInfo, caption: str, body: str = "", ocr: bool = False,
+               data: bytes | None = None) -> list[Reply]:
         r = self.role(user.id)
         if not r:
             return [Text(t("only_admins", self.lang(user)))]
@@ -824,6 +996,8 @@ class Brain:
         if dup:
             return [self._card(dup, "♻️ Already saved")]
         audience, caption = self._audience_from_caption(r, caption)
+        if bus.looks_like_sheet(caption, body):
+            return self._bus_upload(user, f, caption, data, audience)
         title, cat, tags = parse_caption(caption, f.file_name, self.s.categories)
         if f.kind == "photo" and not caption.strip():
             title = f"Photo {time.strftime('%d %b %Y %H:%M')}"
@@ -1332,6 +1506,8 @@ class Brain:
             return self.class_stats(user)
         if name == "jobs":
             return self.jobs_cmd(user, arg)
+        if name == "nobus":
+            return self.nobus(user, arg)
         if name in ("deptcode", "exams", "sections"):
             return self.settings_cmd(user, name, arg)
         if name == "stats":

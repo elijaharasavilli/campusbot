@@ -49,7 +49,7 @@ MEDIA_TTL = timedelta(days=25)  # WhatsApp keeps uploaded media for 30 days
 MAX_TG_DOWNLOAD = 20 * 1024 * 1024
 GREETINGS = {"hi", "hii", "hiii", "hello", "hey", "helo", "start", "menu", "/start", "/menu", "vanakkam", "namaste",
              "namaskaram", "hai"}
-COMMANDS = {"start", "help", "adminhelp", "latest", "alerts", "subscribe", "find", "myid", "myseat", "myexams", "ask",
+COMMANDS = {"start", "help", "adminhelp", "latest", "alerts", "subscribe", "find", "myid", "myseat", "myexams", "mybus", "bus", "ask",
             "profile",
             "mute", "unmute"}
 NO_WA = {"reindex"}  # Telegram-only admin tools
@@ -210,6 +210,8 @@ class WhatsAppBot:
             if seen is None or datetime.now(UTC) - seen > WINDOW:
                 return "skip"  # outside the free 24 h window: WhatsApp would charge (or refuse)
             try:
+                if doc is not None and not hasattr(doc, "file_unique_id"):  # e.g. a bus-row picture: send the text
+                    doc = None
                 if doc is not None:
                     try:
                         await self.send_doc(uid, doc, f"{text}\n\n{self.brain.caption(doc)}")
@@ -321,6 +323,8 @@ class WhatsAppBot:
             return await asyncio.to_thread(b.myseat, user)
         if name == "myexams":
             return await asyncio.to_thread(b.myexams, user)
+        if name in ("mybus", "bus"):
+            return await asyncio.to_thread(b.mybus, user)
         if name == "ask":
             return await asyncio.to_thread(b.ask, user, arg)
         if name == "profile":
@@ -346,7 +350,7 @@ class WhatsAppBot:
         info = await self.to_telegram(data, fname, mime, kind, caption)
         dup = await asyncio.to_thread(b.store.find_duplicate, info.file_unique_id)
         body, ocr = ("", False) if dup else await self.read_text(data, info)
-        replies = await asyncio.to_thread(b.upload, user, info, caption, body, ocr)
+        replies = await asyncio.to_thread(b.upload, user, info, caption, body, ocr, data)
         saved = await asyncio.to_thread(b.store.find_duplicate, info.file_unique_id)
         if saved and not dup:  # meaning-search vector in the background
             task = asyncio.get_running_loop().create_task(asyncio.to_thread(b.after_upload, saved.id))
