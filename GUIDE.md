@@ -1,0 +1,89 @@
+# CampusBot guide for students and staff
+
+Send this page (or a screenshot of your part) to the people who will use the bot.
+
+---
+
+## 🎒 Students
+
+**Setup (once, 10 seconds)**
+1. Open the bot: Telegram `t.me/<bot username>`, or WhatsApp `<bot number>`. Say `hi`.
+2. Send your **ID number** from your ID card, like `24JUCS224`.
+3. Tap your **section** (A, B, C…).
+
+That's it. The bot now knows your department and year, so you only get alerts meant for your class.
+
+**Every day**
+- Type what you need, any way you like, in English, தமிழ், తెలుగు, हिन्दी, or a mix:
+  `cn qb` · `dbms unit 3 notes` · `cia 1 timetable` · `வினா வங்கி` · `ప్రశ్న బ్యాంక్` · `प्रश्न बैंक`
+  The bot answers in the language you typed in.
+- `/myseat`: your hall, row and seat for your **next** exam, as soon as the plan is uploaded (you also get a
+  message by yourself). Plans for exams that are over are never shown.
+- `/ask what are the topics in CN unit 3?`: answers only from uploaded notes, with the source file.
+- `/latest`: newest files. `/alerts`: turn class alerts on or off. `/myid 24JUCS224`: change your ID.
+- Got the wrong file? Tap **❌ Wrong file?** and the staff are told.
+
+On WhatsApp: the bot replies for free. Alerts on WhatsApp only arrive if you messaged the bot in the last 24 hours
+(WhatsApp's rule), so for alerts every time, use Telegram.
+
+---
+
+## 🧑‍🏫 Staff: dean, HODs, class teachers, class reps
+
+**Getting your role:** someone above you sends you an invite link. Open it (Telegram), or send `join CODE` to the
+bot (WhatsApp). The bot says "🎉 You are now …".
+
+| You are | Your files go to | You can invite |
+|---|---|---|
+| 🏛 Dean | the whole college | HODs, class teachers, class reps |
+| 🧑‍🏫 HOD | your department (add `#all` for the whole college) | teachers and CRs of your department |
+| 👩‍🏫 Class teacher | your class, e.g. 3rd year CSE-B (add `#dept` for the department) | the CR of your class |
+| 🎓 Class rep | your class | nobody |
+
+**Share a file**
+1. Send the file (PDF, photo, Word, PPT) to the bot with a caption, e.g. `CIA 1 timetable #tt`.
+2. The bot saves it for your class/department/college and shows a card.
+3. Tap **📣 Send to 3rd year CSE-B (64)** to alert everyone in it. Each student gets it in their language,
+   on Telegram or WhatsApp.
+
+Caption tags: `#qb` question bank · `#pyq` old papers · `#seating` · `#tt` timetable · `#syllabus` · `#notes` ·
+`#lab` · `#circular` · `#results`. Without a tag the bot guesses from the title.
+
+**Seating plans:** upload with `#seating`, then tap **🪑 Tell each student their seat**. Every student who has set
+their ID gets their own hall, row and seat. Keep the **DATE** on the plan (like `DATE: 30.11.2026 FN`), or put
+the date in the caption (`ESE seating 30.11`): once that day is over, the bot stops showing that plan.
+
+**Text notice (no file):** `/notice CIA 1 postponed to Monday 10 AM`. Write it in any language; each student
+gets it translated into their own language (Tamil, Telugu, Hindi or English), with your original underneath.
+
+**No time for a caption?** Just send the file. The AI reads it, gives it a title and a category, and you can
+change the category with one tap.
+
+**Combined classes** (two sections, or CSE-B with Cyber, for a common subject or lab):
+`/combine cnlab = 3rd year CSE-B, 3rd year CYS-A`
+Then add `#cnlab` to a caption, or `/notice #cnlab Lab moved to Room 204`. It reaches every class in the group.
+`/groups` lists them, `/uncombine cnlab` removes one. Class teachers and HODs can make them (one class must be
+theirs); CRs of those classes can post to them.
+
+**How many of my students joined?** `/classstats` (by class, section and language).
+
+**Invite people:**
+`/invite hod CSE` · `/invite teacher 3rd year CSE-B` · `/invite cr 3rd year CSE-B`
+Each link works once, for 7 days. `/team` shows everyone.
+
+**Fix mistakes:** `/recent` lists files with numbers. `/rename 12 New title` · `/setcat 12 qb` · `/delete 12`
+(with undo) · `/restore 12`. Uploading the same title again replaces the old version.
+You can only change files of your own class/department, or your own uploads.
+
+`/adminhelp` shows all of this inside the bot. `/studentview` shows the bot exactly as a student sees it.
+
+---
+
+## 👑 Owner and dean only
+
+- `/deptcode CS CSE, AIDS ADS, AIML AML`: what the letters in student IDs mean (many at once is fine; students
+  who joined earlier are moved to the right department automatically).
+- `/sections A B C D` · `/exams CIA 1, CIA 2, Semester`
+- `/setrole 24JUCS224 cr 3rd year CSE-B` (give a role directly) · `/removerole 24JUCS224`
+- `/broadcast message` to every user · `/stats` · `/aistatus` · `/reindex`
+- HODs, the dean and the owner can teach short forms: `/alias cd computer design`

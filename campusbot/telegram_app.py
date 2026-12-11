@@ -1,0 +1,519 @@
+"""Telegram adapter: turns Telegram updates into Brain calls and Brain replies into Telegram messages."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import logging
+import threading
+import time
+from typing import Any
+
+from telegram import (
+    BotCommand,
+    BotCommandScopeAllPrivateChats,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    Message,
+    ReplyKeyboardMarkup,
+    Update,
+)
+from telegram.constants import ChatType, ParseMode
+from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+
+from .core import Brain, Button, FileInfo, Notify, PersonalNotify, Reply, SendDoc, Text, Toast, User
+from .extract import extract
+
+log = logging.getLogger("campusbot")
+
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+MAX_DOWNLOAD = 20 * 1024 * 1024  # bots can download files up to 20 MB (bigger files are still saved)
+TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md")
+ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "setcat", "broadcast",
+                  "addadmin", "removeadmin", "admins", "alias", "unalias", "aliases", "forget", "aistatus",
+                  "studentview", "invite", "setrole", "removerole", "team", "notice", "deptcode", "exams", "sections",
+                  "combine", "groups", "uncombine", "classstats", "mystats"]
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def user_of(update: Update) -> User:
+    u = update.effective_user
+    if u is None:
+        return User(0)
+    return User(u.id, u.full_name or "", u.username or "")
+
+
+def is_private(update: Update) -> bool:
+    return bool(update.effective_chat and update.effective_chat.type == ChatType.PRIVATE)
+
+
+def markup(rows: list[list[Button]]) -> InlineKeyboardMarkup | None:
+    if not rows:
+        return None
+    out = []
+    for row in rows:
+        out.append([InlineKeyboardButton(b.label, url=b.url) if b.url else
+                    InlineKeyboardButton(b.label, callback_data=(b.data or "x")[:64]) for b in row])
+    return InlineKeyboardMarkup(out)
+
+
+def file_info(msg: Message) -> FileInfo | None:
+    if msg.document:
+        d = msg.document
+        return FileInfo(d.file_id, d.file_unique_id, "document", d.file_name or "", d.mime_type or "", d.file_size or 0)
+    if msg.photo:
+        p = msg.photo[-1]  # biggest size
+        return FileInfo(p.file_id, p.file_unique_id, "photo", "", "image/jpeg", p.file_size or 0)
+    if msg.video:
+        v = msg.video
+        return FileInfo(v.file_id, v.file_unique_id, "video", v.file_name or "", v.mime_type or "", v.file_size or 0)
+    if msg.audio:
+        a = msg.audio
+        return FileInfo(a.file_id, a.file_unique_id, "audio", a.file_name or "", a.mime_type or "", a.file_size or 0)
+    return None
+
+
+def split_html(text: str, limit: int) -> list[str]:
+    """Split a long message on line breaks. Every line we build has its own closed tags, so parts stay valid."""
+    if len(text) <= limit:
+        return [text]
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:  # a single giant line: cut it (plain text only reaches here)
+            if cur:
+                parts.append(cur)
+                cur = ""
+            parts.append(line[:limit])
+            line = line[limit:]
+        if len(cur) + len(line) + 1 > limit:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    if cur:
+        parts.append(cur)
+    return parts
+
+
+def fit_html(text: str, limit: int) -> str:
+    """Keep whole lines that fit (so HTML tags stay closed) and add … when something was cut."""
+    if len(text) <= limit:
+        return text
+    out = split_html(text, limit - 2)[0]
+    return out + "\n…"
+
+
+def _secs(retry_after: Any) -> float:
+    return retry_after.total_seconds() if hasattr(retry_after, "total_seconds") else float(retry_after)
+
+
+async def send_file(bot, chat_id: int, doc, caption: str, reply_markup=None) -> None:
+    kw = {"chat_id": chat_id, "caption": caption[:1024], "parse_mode": ParseMode.HTML, "reply_markup": reply_markup}
+    if doc.kind == "photo":
+        await bot.send_photo(photo=doc.file_id, **kw)
+    elif doc.kind == "video":
+        await bot.send_video(video=doc.file_id, **kw)
+    elif doc.kind == "audio":
+        await bot.send_audio(audio=doc.file_id, **kw)
+    else:
+        await bot.send_document(document=doc.file_id, **kw)
+
+
+# --------------------------------------------------------------------------- the adapter
+
+
+class TelegramBot:
+    def __init__(self, brain: Brain):
+        self.brain = brain
+        self.groups: dict[str, tuple[str, float]] = {}  # media_group_id -> (caption, time) for albums
+
+    # ---------------------------------------------------------------- rendering
+    async def render(self, update: Update, context: ContextTypes.DEFAULT_TYPE, replies: list[Reply]) -> None:
+        query = update.callback_query
+        chat_id = update.effective_chat.id if update.effective_chat else None
+        answered = False
+        private = is_private(update)
+        for r in replies:
+            try:
+                if isinstance(r, Toast):
+                    if query and not answered:
+                        answered = True
+                        try:
+                            await query.answer(r.text[:200])
+                        except BadRequest:  # the button press is too old to answer: harmless
+                            pass
+                elif isinstance(r, Text):
+                    await self._send_text(context, query, chat_id, r, private)
+                elif isinstance(r, SendDoc) and chat_id is not None:
+                    try:
+                        await send_file(context.bot, chat_id, r.doc, fit_html(r.caption, 1024), markup(r.buttons))
+                    except BadRequest as e:
+                        log.warning("could not send file #%s: %s", r.doc.id, e)
+                        await context.bot.send_message(
+                            chat_id, "⚠️ Telegram couldn't send this file (it may have been uploaded to a different "
+                            "bot). An admin needs to upload it again.")
+                elif isinstance(r, (Notify, PersonalNotify)):
+                    context.application.create_task(self.notify(context, r, chat_id))
+            except Forbidden:
+                if update.effective_user:
+                    await asyncio.to_thread(self.brain.store.mark_blocked, update.effective_user.id)
+        if query and not answered:
+            try:
+                await query.answer()
+            except TelegramError:
+                pass
+
+    async def _send_text(self, context, query, chat_id: int | None, r: Text, private: bool) -> None:
+        if r.edit and query and query.message:
+            try:
+                await query.edit_message_text(fit_html(r.text, 4096), parse_mode=ParseMode.HTML,
+                                              reply_markup=markup(r.buttons), link_preview_options=NO_PREVIEW)
+                return
+            except BadRequest as e:
+                if "not modified" in str(e).lower():
+                    return
+                log.info("edit failed (%s); sending a new message instead", e)  # e.g. the old message was deleted
+        if chat_id is None:
+            return
+        rm: Any = markup(r.buttons)
+        if rm is None and r.keyboard and private:
+            rm = ReplyKeyboardMarkup(r.keyboard, resize_keyboard=True, is_persistent=True)
+        chunks = split_html(r.text, 4096)
+        for i, chunk in enumerate(chunks):  # long lists are split; buttons go on the last part
+            await context.bot.send_message(chat_id, chunk, parse_mode=ParseMode.HTML,
+                                           reply_markup=rm if i == len(chunks) - 1 else None,
+                                           link_preview_options=NO_PREVIEW)
+
+    def sender(self, bot):
+        """How the outbox sends one Telegram message (used for alerts to many people)."""
+
+        async def send(uid: int, text: str, doc) -> str:
+            for _attempt in range(2):
+                try:
+                    if doc is not None:
+                        await send_file(bot, uid, doc, fit_html(f"{text}\n\n{self.brain.caption(doc)}", 1024))
+                    else:
+                        for chunk in split_html(text, 4096):
+                            await bot.send_message(uid, chunk, parse_mode=ParseMode.HTML, link_preview_options=NO_PREVIEW)
+                    return "ok"
+                except RetryAfter as e:
+                    await asyncio.sleep(_secs(e.retry_after) + 0.5)
+                except Forbidden:
+                    return "blocked"
+                except TelegramError as e:
+                    log.info("telegram send to %s failed: %s", uid, e)
+                    return "fail"
+            return "fail"
+
+        return send
+
+    async def notify(self, context: ContextTypes.DEFAULT_TYPE, n, report_to: int | None) -> None:
+        if "tg" not in self.brain.outbox.senders:
+            self.brain.outbox.register("tg", self.sender(context.bot))
+        if isinstance(n, PersonalNotify):
+            items = list(n.items)
+        else:
+            items = [(uid, n.text, n.doc) for uid in n.user_ids]
+        await self.brain.outbox.deliver(items, report_to)
+
+    # ---------------------------------------------------------------- handlers
+    async def on_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        arg = context.args[0] if context.args else ""
+        await self.render(update, context, await asyncio.to_thread(self.brain.start, user_of(update), arg))
+
+    async def on_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.help, user_of(update)))
+
+    async def on_admin_help(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.admin_help, user_of(update)))
+
+    async def on_latest(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.latest, user_of(update), 0))
+
+    async def on_alerts(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.alerts, user_of(update)))
+
+    async def on_find(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        q = " ".join(context.args or [])
+        if not q:
+            await self.render(update, context, [Text("Usage: <code>/find cn qb</code>")])
+            return
+        await self.render(update, context, await asyncio.to_thread(self.brain.search, user_of(update), q, 0))
+
+    async def on_admin_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        msg = update.effective_message
+        if not msg or not msg.text:
+            return
+        head, _, rest = msg.text.replace("\n", " \n", 1).partition(" ")
+        name = head.lstrip("/").split("@")[0].lower()
+        if name == "aistatus" and update.effective_chat and await asyncio.to_thread(self.brain.is_admin, user_of(update).id):
+            try:  # the live check calls each AI model once; tell the admin it takes a little while
+                await context.bot.send_message(update.effective_chat.id,
+                                               "⏳ Testing each AI model live. This takes 10–60 seconds…")
+            except TelegramError:
+                pass
+        await self.render(update, context, await asyncio.to_thread(self.brain.command, user_of(update), name, rest))
+
+    async def on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        msg = update.effective_message
+        if not msg or not msg.text:
+            return
+        await self.render(update, context, await asyncio.to_thread(self.brain.text, user_of(update), msg.text))
+
+    async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        q = update.callback_query
+        if not q or not q.data:
+            return
+        await self.render(update, context, await asyncio.to_thread(self.brain.button, user_of(update), q.data))
+
+    async def read_text(self, context: ContextTypes.DEFAULT_TYPE, info: FileInfo, chat_id: int | None) -> tuple[str, bool]:
+        """Text inside the file; photos and scanned PDFs are read by AI (if a Gemini key is set)."""
+        name = info.file_name.lower()
+        is_image = info.kind == "photo" or info.mime.startswith("image/")
+        is_pdf = name.endswith(".pdf") or info.mime == "application/pdf"
+        if info.size > MAX_DOWNLOAD or not (name.endswith(TEXT_TYPES) or is_pdf or is_image):
+            return "", False
+        try:
+            tg_file = await context.bot.get_file(info.file_id)
+            data = bytes(await tg_file.download_as_bytearray())
+        except TelegramError as e:
+            log.warning("download failed for %s: %s", info.file_name or info.kind, e)
+            return "", False
+        body = "" if is_image else await asyncio.to_thread(extract, data, info.file_name, info.mime)
+        if (is_image or is_pdf) and len(body.strip()) < 80 and self.brain.ai.can_ocr:
+            if chat_id is not None:
+                try:
+                    await context.bot.send_message(chat_id, "⏳ This looks like a photo or a scan. Reading its text "
+                                                            "with AI (a few seconds)…")
+                except TelegramError:
+                    pass
+            mime = "application/pdf" if is_pdf else (info.mime if info.mime.startswith("image/") else "image/jpeg")
+            text = await asyncio.to_thread(self.brain.ai.ocr, data, mime)
+            if text:
+                return text[:30_000], True
+        return body, False
+
+    async def on_file(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        msg = update.effective_message
+        if not msg:
+            return
+        info = file_info(msg)
+        if not info:
+            return
+        user = user_of(update)
+        if not await asyncio.to_thread(self.brain.is_admin, user.id):
+            if is_private(update):  # stay quiet in groups when students share files
+                await self.render(update, context, await asyncio.to_thread(self.brain.upload, user, info, "", ""))
+            return
+        if msg.media_group_id and not msg.caption:
+            for _ in range(30):  # albums arrive as separate messages, handled in parallel: wait for the captioned one
+                if msg.media_group_id in self.groups:
+                    break
+                await asyncio.sleep(0.05)
+        caption = self._caption(msg)
+        if not is_private(update) and "#" not in caption:
+            return  # in class groups, admins save a file on purpose by adding a #hashtag to the caption
+        chat_id = update.effective_chat.id if update.effective_chat else None
+        dup = await asyncio.to_thread(self.brain.store.find_duplicate, info.file_unique_id)
+        body, ocr = ("", False) if dup else await self.read_text(context, info, chat_id)
+        replies = await asyncio.to_thread(self.brain.upload, user, info, caption, body, ocr)
+        await self.render(update, context, replies)
+        saved = await asyncio.to_thread(self.brain.store.find_duplicate, info.file_unique_id)
+        if saved and not dup:  # meaning-search vector in the background
+            context.application.create_task(asyncio.to_thread(self.brain.after_upload, saved.id))
+
+    async def on_reindex(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Admins: read old photos/scans with AI and rebuild meaning search."""
+        user = user_of(update)
+        chat_id = update.effective_chat.id if update.effective_chat else None
+        if not await asyncio.to_thread(self.brain.is_top, user.id) or chat_id is None:
+            await self.render(update, context, [Text("/reindex is for the owner and the dean.")])
+            return
+        if not self.brain.ai.enabled:
+            await self.render(update, context, [Text("Add GEMINI_API_KEY first (see /aistatus).")])
+            return
+        docs = await asyncio.to_thread(self.brain.store.all_docs, 0)
+        todo = [d for d in docs if not d.body and (d.kind == "photo" or d.mime.startswith("image/")
+                                                    or d.file_name.lower().endswith(".pdf"))][:50]
+        # seating PDFs saved before v3.1 were read without the page layout: read them again for hall/row/seat
+        todo += [d for d in docs if d.category == "seating" and d.body and not d.ocr
+                 and d.file_name.lower().endswith(".pdf") and "[Row" not in d.body and d not in todo][:20]
+        await context.bot.send_message(chat_id, f"🔄 Reading {len(todo)} photo/scan file(s) and rebuilding meaning "
+                                                "search. I'll tell you when it's done.")
+        read = 0
+        for d in todo:
+            info = FileInfo(d.file_id, d.file_unique_id, d.kind, d.file_name, d.mime, d.size)
+            body, ocr = await self.read_text(context, info, None)
+            if body:
+                await asyncio.to_thread(self.brain.store.update_doc, d.id, body=body, ocr=ocr)
+                read += 1
+        if read:  # texts changed: embed those files again
+            for d in todo:
+                fresh = await asyncio.to_thread(self.brain.store.get, d.id)
+                if fresh and fresh.body:
+                    await asyncio.to_thread(self.brain.finder.semantic.ensure, [fresh])
+                    await asyncio.to_thread(self.brain.asker.index_doc, fresh)
+        n = await asyncio.to_thread(self.brain.finder.semantic.backfill)
+        await asyncio.to_thread(self.brain.asker.backfill)
+        await context.bot.send_message(chat_id, f"✅ Done. Read text from {read} file(s); added {n} file(s) to "
+                                                "meaning search. /aistatus shows the totals.")
+
+    async def on_ask(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        q = " ".join(context.args or [])
+        chat_id = update.effective_chat.id if update.effective_chat else None
+        if q and chat_id is not None and self.brain.asker.ready:
+            try:
+                await context.bot.send_chat_action(chat_id, "typing")
+            except TelegramError:
+                pass
+        await self.render(update, context, await asyncio.to_thread(self.brain.ask, user_of(update), q))
+
+    async def on_myid(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        arg = " ".join(context.args or [])
+        await self.render(update, context, await asyncio.to_thread(self.brain.myid, user_of(update), arg))
+
+    async def on_myseat(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.myseat, user_of(update)))
+
+    async def on_profile(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.profile_menu, user_of(update)))
+
+    def _caption(self, msg: Message) -> str:
+        """Albums: Telegram puts the caption only on the first file, so reuse it for the rest."""
+        now = time.monotonic()
+        for k in [k for k, (_, t) in self.groups.items() if now - t > 120]:
+            self.groups.pop(k, None)
+        caption = msg.caption or ""
+        if msg.media_group_id:
+            if caption:
+                self.groups[msg.media_group_id] = (caption, now)
+            else:
+                caption = self.groups.get(msg.media_group_id, ("", now))[0]
+        return caption
+
+    async def on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+        log.exception("error while handling an update", exc_info=context.error)
+        if isinstance(update, Update) and update.effective_chat:
+            try:
+                await context.bot.send_message(update.effective_chat.id,
+                                               "😓 Something went wrong. Please try again in a moment.")
+            except TelegramError:
+                pass
+
+    async def post_init(self, app: Application) -> None:
+        cmds = [BotCommand("start", "Menu"), BotCommand("latest", "Newest files"),
+                BotCommand("myseat", "My exam seat"), BotCommand("ask", "Ask a question about the notes"),
+                BotCommand("alerts", "Class alerts on/off"), BotCommand("myid", "My ID number"),
+                BotCommand("find", "Search: /find cn qb"), BotCommand("help", "How to use")]
+        try:
+            await app.bot.set_my_commands(cmds, scope=BotCommandScopeAllPrivateChats())
+            await app.bot.set_my_commands([BotCommand("find", "Search files: /find cn qb")])
+            me = await app.bot.get_me()
+            if not self.brain.s.bot_username and me.username:
+                object.__setattr__(self.brain.s, "bot_username", me.username)  # for share links
+            log.info("logged in as @%s", me.username)
+            if self.brain.ai.can_embed:  # embed files that have no meaning-search vector yet (background thread)
+                threading.Thread(target=self.brain.backfill, name="backfill", daemon=True).start()
+        except TelegramError as e:
+            log.warning("could not set bot commands: %s", e)
+
+    # ---------------------------------------------------------------- wiring
+    def build(self) -> Application:
+        builder = Application.builder().token(self.brain.s.token).post_init(self.post_init).concurrent_updates(8)
+        if self.brain.s.telegram_api:  # tests, or a self-hosted Bot API server
+            builder = builder.base_url(f"{self.brain.s.telegram_api}/bot").base_file_url(
+                f"{self.brain.s.telegram_api}/file/bot")
+        app = builder.build()
+        self.brain.outbox.register("tg", self.sender(app.bot))
+        app.add_handler(CommandHandler("start", self.on_start))
+        app.add_handler(CommandHandler("help", self.on_help))
+        app.add_handler(CommandHandler("adminhelp", self.on_admin_help))
+        app.add_handler(CommandHandler("latest", self.on_latest))
+        app.add_handler(CommandHandler("alerts", self.on_alerts))
+        app.add_handler(CommandHandler("subscribe", self.on_alerts))
+        app.add_handler(CommandHandler("find", self.on_find))
+        app.add_handler(CommandHandler("profile", self.on_profile))
+        app.add_handler(CommandHandler("myid", self.on_myid))
+        app.add_handler(CommandHandler("myseat", self.on_myseat))
+        app.add_handler(CommandHandler("ask", self.on_ask))
+        app.add_handler(CommandHandler("reindex", self.on_reindex))
+        app.add_handler(CommandHandler(ADMIN_COMMANDS, self.on_admin_command))
+        app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO,
+                                       self.on_file))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, self.on_text))
+        app.add_handler(CallbackQueryHandler(self.on_button))
+        app.add_error_handler(self.on_error)
+        return app
+
+
+def webhook_secret(settings) -> str:
+    if settings.webhook_secret:
+        return "".join(ch for ch in settings.webhook_secret if ch.isalnum() or ch in "_-")[:200] or "campusbot"
+    return hashlib.sha256(("campusbot:" + settings.token).encode()).hexdigest()[:40]
+
+
+def run_polling(brain: Brain) -> None:
+    app = TelegramBot(brain).build()
+    log.info("starting in polling mode (good for your laptop)")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+def run_webhook(brain: Brain) -> None:
+    """Cloud mode: a small web server receives updates from Telegram and also answers health checks."""
+    import uvicorn
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse, PlainTextResponse
+    from starlette.routing import Route
+
+    s = brain.s
+    secret = webhook_secret(s)
+    app = TelegramBot(brain).build()
+    path = f"/telegram/{secret[:16]}"
+
+    async def health(request: Request) -> JSONResponse:
+        try:
+            files = await asyncio.to_thread(brain.store.count_in)
+            return JSONResponse({"ok": True, "bot": "campusbot", "files": files, "ai": brain.ai.enabled})
+        except Exception as e:  # noqa: BLE001 - keep answering health checks even if the database is waking up
+            log.warning("health check: database not ready: %s", e)
+            return JSONResponse({"ok": True, "bot": "campusbot", "database": "waking up"})
+
+    async def telegram(request: Request) -> PlainTextResponse:
+        if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != secret:
+            return PlainTextResponse("forbidden", status_code=403)
+        try:
+            data = await request.json()
+        except ValueError:
+            return PlainTextResponse("bad request", status_code=400)
+        await app.update_queue.put(Update.de_json(data, app.bot))
+        return PlainTextResponse("ok")
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_web):
+        await app.initialize()
+        await app.start()
+        await app.bot.set_webhook(f"{s.webhook_url}{path}", secret_token=secret,
+                                  allowed_updates=Update.ALL_TYPES, drop_pending_updates=False)
+        log.info("webhook set to %s/telegram/…", s.webhook_url)
+        try:
+            yield
+        finally:
+            await app.stop()
+            await app.shutdown()
+
+    extra = []
+    if s.whatsapp.enabled:  # the same server also receives WhatsApp messages at /whatsapp
+        from .whatsapp_app import routes as wa_routes
+
+        _wa, extra = wa_routes(brain, app.bot)
+        log.info("WhatsApp is on: webhook %s/whatsapp", s.webhook_url)
+    web = Starlette(routes=[Route("/", health, methods=["GET", "HEAD"]), Route("/health", health, methods=["GET", "HEAD"]),
+                            Route(path, telegram, methods=["POST"]), *extra],
+                    lifespan=lifespan)
+    uvicorn.run(web, host="0.0.0.0", port=s.port, log_level="warning")

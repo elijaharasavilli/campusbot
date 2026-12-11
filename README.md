@@ -1,0 +1,200 @@
+<div align="center">
+
+# CampusBot
+
+**Every college file, one search away, on Telegram and WhatsApp, in English, தமிழ், తెలుగు and हिन्दी.**
+The dean, HODs, class teachers and class reps upload question banks, seating plans, timetables, notes and notices
+once. Students type a word like `cd qb` (in any of the four languages) and get the file, and every student is told
+their own exam room, without asking anyone in a group.
+
+[![CI](https://github.com/elijaharasavilli/campusbot/actions/workflows/ci.yml/badge.svg)](https://github.com/elijaharasavilli/campusbot/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11%2B-0b0b0c?logo=python&logoColor=C6F432)
+![Telegram](https://img.shields.io/badge/Telegram-bot-C6F432?labelColor=0b0b0c&logo=telegram)
+![WhatsApp](https://img.shields.io/badge/WhatsApp-Cloud%20API-C6F432?labelColor=0b0b0c&logo=whatsapp)
+![Tests](https://img.shields.io/badge/tests-153%20passing-C6F432?labelColor=0b0b0c)
+![Search](https://img.shields.io/badge/search%20benchmark-29%2F30%20without%20AI-C6F432?labelColor=0b0b0c)
+![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-C6F432?labelColor=0b0b0c)
+
+</div>
+
+## The problem
+
+Before every exam, the same messages flood class WhatsApp groups: *"anyone has CD question bank?"*, *"send seating plan
+pls"*, *"which room is my seat?"*. Files get lost under hundreds of messages, and the same PDF is forwarded fifty
+times. Searching is hard too: students type `cd qb` while the file is called *Computer Design Question Bank*.
+
+## What CampusBot does
+
+**For students**
+- 🪪 **One-time setup is just your ID number** (`24JUCS224`). The bot reads your batch, department and year from
+  it, asks your section with one tap, and from then on sends you only what's meant for your class.
+- 🌐 **Four languages, no settings:** write in English, Tamil, Telugu, Hindi or a mix (`cn qb anupu`, `வினா வங்கி`,
+  `ప్రశ్న బ్యాంక్`, `प्रश्न बैंक`). Each reply comes in the language of your message.
+- 💬 **Telegram or WhatsApp:** the same bot, files and alerts on both apps.
+- 🔎 **Type anything:** `cd qb`, `dbms unt 3`, `os pyq 2024`, `where do I sit for exams`. A 4-layer search (below)
+  understands short forms, typos, meaning and messy mixed-language searches.
+- 🪑 **Your seat comes to you:** when a seating plan is uploaded, every student gets a personal message with their
+  own hall, row and seat ("Lecture Hall 8 · Row 5 · Seat 34"), read from the real two-halls-per-page PDF tables.
+  `/myseat` any time, or type any roll number to look one up.
+- 📅 **Never an old room:** the bot reads the exam date on each plan ("DATE: 30.11.2026 FN"). Finished exams are
+  never shown; on 2 Dec you get the 3 Dec plan, not the 30 Nov one. If the next plan isn't out yet, it says so.
+  It also understands ranges like `21A91A0501 – 0560 : Room 204` and JNTU-style numbers like `05A1`.
+- 📄 **It searches inside files:** the text inside PDF, Word, PowerPoint and Excel files, and photos and scanned
+  notices read by AI.
+- 🎓 **Profile:** set your branch and year once; your files come first and alerts only bring files meant for you.
+- 🤖 **Ask the notes:** `/ask what are the topics in CN unit 3?` answers **only from the uploaded files** and attaches
+  the source files. If the files don't contain the answer, it says so instead of guessing.
+- 🤔 **Never a dead end:** if the bot isn't sure, it asks *"Did you mean…?"* with 2–3 choices. If the file truly isn't
+  there, it says so and tells the admins.
+- 🔔 **Alerts** for new files and updated versions. 👥 Works in class groups with `/find cn qb`.
+
+**For staff: four roles, set up with invite links**
+
+| Role | Who | Their uploads go to | Can invite |
+|---|---|---|---|
+| 👑 Owner | you (`ADMIN_IDS`) | anyone | anyone, any role |
+| 🏛 Dean | dean | the whole college | HODs, teachers, CRs |
+| 🧑‍🏫 HOD | head of a department | their department (`#all` for everyone) | teachers and CRs of their department |
+| 👩‍🏫 Class teacher | one class, e.g. 3rd year CSE-B | their class (`#dept` for the department) | the CR of their class |
+| 🎓 Class rep | one class | their class | nobody |
+
+- ✉️ `/invite teacher 3rd year CSE-B` gives a one-time link (7 days). The person opens it (Telegram) or sends
+  `join CODE` (WhatsApp) and gets the role. The owner can also give anyone a role by ID: `/setrole 24JUCS224 cr 3rd year CSE-B`.
+- 📣 Every upload card has **Send to 3rd year CSE-B (64)**, and `/notice CIA 1 postponed to Monday` sends a text
+  notice. **The AI translates it into each student's language** (Tamil, Telugu, Hindi, English) with the original
+  underneath, on Telegram or WhatsApp.
+- 👥 **Combined classes:** `/combine cnlab = 3rd year CSE-A, 3rd year CYS-A`, then `#cnlab` in a caption or
+  `/notice #cnlab …` reaches every class in it. Staff of any class in the group can post and manage.
+- 🤖 **Send a file with no caption:** the AI reads it and files it ("CIA 1 Timetable 3rd year" under Timetable).
+- 📊 `/classstats`: each teacher/HOD sees how many of their students joined, by class, section and language.
+- 🔒 Everyone can only rename, delete or send files of their own scope (a CR can't touch the HOD's files).
+  College-wide tools (`/broadcast`, `/stats`) are for the owner and the dean.
+- ⚙️ Works for any college: `/deptcode CS CSE, AIDS ADS` (ID letters → department; students who joined earlier
+  are moved automatically), `/sections A B C D E`,
+  `/exams CIA 1, CIA 2, Semester`. CIA-style searches are understood (`cia 1 tt`, `cia-ii`, `internal 1`).
+
+**Upload tools**
+- 📤 Send a file with a caption like `DBMS question bank unit 1-5 #qb #sem5 #cse`. CampusBot saves it, reads the text
+  inside (with AI for photos and scans) and guesses the category if there's no hashtag.
+- 🔁 **New versions:** upload a corrected timetable with the same title and the old one is retired; old share links
+  open the new one, and subscribers get *"Updated"*.
+- 🔤 **Teach short forms:** `/alias cd computer design`. Your college's meaning overrides the built-in one
+  (`cd` = Compiler Design).
+- 🧠 **It learns:** when 3 different students pick the same file for the same search, that search finds it straight
+  away from then on. Admins can review this with `/aliases` and undo it with `/forget`.
+- 🕳 `/missing` shows what students searched for and didn't find. Admins get a ping when 3 students miss the same thing.
+- 👥 In class groups, files an admin shares are saved only when the caption has a `#hashtag`, so normal chatting
+  never fills the library by accident.
+- 🔗 Share links, delete with undo, `/aistatus`, and `/studentview` to see the bot exactly as a student does.
+
+## The 4-layer search (cheapest first)
+
+```mermaid
+flowchart TD
+  Q[Student types a search] --> R{Roll number?}
+  R -- yes --> S[🪑 Seat lookup in seating plans]
+  R -- no --> L0[Layer 0: learned picks<br/>3+ students chose the same file]
+  L0 -- miss --> L12[Layers 1-2: admin aliases + built-in short forms<br/>+ fuzzy words, unit/sem spellings, text inside files]
+  L12 -- one clear winner --> SEND[📄 Send the file]
+  L12 -- several --> LIST[📋 List]
+  L12 -- not confident --> L3[Layer 3: meaning search<br/>Gemini embeddings, in-memory cosine]
+  L3 -- clear --> DYM[🤔 Did you mean…?]
+  L3 -- unsure --> L4[Layer 4: LLM picks among the top 5<br/>or rewrites the search · Gemini → Groq backup]
+  L4 --> DYM
+  L4 -- nothing --> NONE[😕 Not uploaded yet → /missing + admin ping]
+```
+
+- **Layers 0–2 are instant and free**, and they handle most searches. On the benchmark below they get **29 of 30**
+  messy searches right with **no AI at all**.
+- **Layers 3–4 only run when layers 0–2 aren't confident**, so the bot stays fast and inside free AI limits.
+- **Meaning search without a vector database:** a college library has hundreds to a few thousand files. Comparing a
+  search against 5,000 vectors in memory with numpy takes milliseconds, and works the same on SQLite and Postgres.
+- **The AI never breaks the bot:** every AI call has a timeout, a circuit breaker and a per-minute budget, and
+  returns nothing on failure, so search falls back to layers 0–2. This is chaos-tested with
+  [ChaosLLM](https://github.com/elijaharasavilli/chaosllm) (outages, hangs, rate limits, broken replies).
+
+### Search benchmark
+
+`python evals/search_eval.py` runs 30 realistic student searches (`netwroks qb`, `dbms unt 3`, `bro send dbms qb pdf
+pls`, `21A91A0502`, `sankranthi holidays`…) over a sample library of 20 files:
+
+| Layers | Correct |
+|---|---|
+| 1–2 only (no AI, no keys) | **29 / 30 (97%)** |
+| all 4 (`--ai`, with your keys) | run it with your keys |
+
+## Design
+
+```mermaid
+flowchart LR
+  T[Telegram] <--> A[telegram_app.py<br/>adapter, webhook server]
+  WA[WhatsApp Cloud API] <--> W[whatsapp_app.py<br/>signed webhook, file bridge]
+  A <--> B[core.py<br/>Brain: menus, roles, flows]
+  W <--> B
+  B --> O[outbox.py<br/>alerts to both apps, 24 h rule]
+  B --> R[roles.py + ids.py + i18n.py<br/>scopes, student IDs, 4 languages]
+  B --> F[finder.py<br/>4 layers + seat lookup]
+  F --> S[search.py<br/>aliases, fuzzy, profile ranking]
+  F --> V[semantic.py<br/>embeddings index]
+  F --> AI[ai.py<br/>Gemini + Groq, never raises]
+  B --> K[ask.py<br/>Ask mode: passages + cited answers]
+  B --> D[(store.py<br/>SQLite or Postgres, auto-upgrades)]
+  A --> X[extract.py<br/>PDF/DOCX/PPTX/XLSX text]
+```
+
+- **The Brain knows nothing about Telegram or WhatsApp.** It returns plain replies (text, buttons, files,
+  per-person notifications). Each adapter turns them into its app's format (WhatsApp gets reply buttons or a list,
+  `*bold*` instead of HTML).
+- **One user list, two apps:** WhatsApp users are stored with a negative id (the phone number), so the outbox picks
+  the right app from the id alone. WhatsApp alerts are only sent inside the free 24-hour window, so it never costs money.
+- **WhatsApp files come from Telegram:** a file is downloaded from Telegram once, uploaded to WhatsApp, and the
+  WhatsApp media id is reused for 25 days. Files admins send on WhatsApp are copied into a private Telegram channel.
+- **Files stay on Telegram's servers.** CampusBot stores only Telegram's `file_id`, title, tags, the text inside, and
+  an embedding, so storage is free and sending a file is instant.
+- **Runs free:** Render free web service (webhook mode) + Neon free Postgres + free Gemini/Groq tiers. On a laptop it
+  runs in polling mode with a local SQLite file.
+- **Safe by default:** HTML-escaped output, per-user rate limits, a webhook secret (Telegram) and an HMAC signature
+  check (WhatsApp), role scopes, one-time invites, soft delete with undo, learned results only after 3 different students agree, and automatic database upgrades.
+
+## Run it
+
+See **[START-HERE.md](START-HERE.md)** (Windows-friendly, about 10 minutes) and **[GUIDE.md](GUIDE.md)** for students and staff.
+
+```bash
+python -m venv .venv && .venv\Scripts\activate   # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env                           # fill TELEGRAM_BOT_TOKEN, ADMIN_IDS (+ optional AI keys)
+python -m campusbot
+```
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                    # 153 tests on SQLite
+CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
+```
+
+The tests cover:
+- **end to end:** the real bot (python-telegram-bot, both polling and webhook mode) talking to a fake Telegram
+  server, which checks valid HTML, message length limits and button data limits on every message
+- every search layer (with a fake AI)
+- the real AI client against fake HTTP servers and ChaosLLM chaos scenarios
+- seat lookup: rooms, table rows, ranges, JNTU numbering
+- Ask mode: answers only from passages, rejects answers that cite nothing
+- roles, invites and scopes; student ID parsing; class and combined-class audiences, notices and personal seat alerts
+- seating plans: hall/row/seat from a real-format two-halls-per-page table, exam dates, finished exams never shown
+- the AI features with a fake model: notice translation, auto-filing uploads; every command in the help is wired up
+- the four languages (every text exists in all four, replies follow the message language)
+- the WhatsApp adapter against a fake Meta Graph API: signatures, buttons and lists, the file bridge, the 24 h rule
+- profiles, new versions, learning from taps, and student view
+- upgrading an old database
+- text extraction, the Telegram adapter, the webhook server, and the search benchmark
+
+## Roadmap
+
+- A web stats page for the HOD
+- More colleges on one bot (each college's files only for its own students)
+- A reminder the evening before each exam with the student's seat
+
+MIT licensed. Made by Elijah Arasavilli.

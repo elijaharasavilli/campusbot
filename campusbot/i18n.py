@@ -1,0 +1,193 @@
+"""Messages students see, in English, Tamil, Telugu and Hindi. No language setting: each message's script
+decides the reply language (Tamil/Telugu/Hindi letters -> that language; English letters -> English).
+Admin-only messages stay in English."""
+
+from __future__ import annotations
+
+import re
+
+LANGS = ("en", "ta", "te", "hi")
+
+_SCRIPTS = {
+    "ta": re.compile(r"[஀-௿]"),
+    "te": re.compile(r"[ఀ-౿]"),
+    "hi": re.compile(r"[ऀ-ॿ]"),
+}
+
+
+LANG_NAMES = {"en": "English", "ta": "Tamil", "te": "Telugu", "hi": "Hindi"}
+
+
+def detect(text: str) -> str | None:
+    """'ta' / 'te' / 'hi' when the text uses that script, 'en' for clear English, None when unsure."""
+    if not text:
+        return None
+    counts = {lang: len(rx.findall(text)) for lang, rx in _SCRIPTS.items()}
+    best = max(counts, key=counts.get)
+    if counts[best] >= 2:
+        return best
+    letters = re.findall(r"[A-Za-z]", text)
+    return "en" if len(letters) >= 2 else None
+
+
+T: dict[str, dict[str, str]] = {
+    "welcome": {
+        "en": "👋 Welcome to <b>{college} CampusBot</b>!\n\nEvery college file in one place ({n} so far).\n\n"
+              "🔎 <b>Type anything</b> in English, தமிழ், తెలుగు or हिन्दी, e.g.\n<code>cn qb</code> · <code>dbms unit 3</code> · "
+              "<code>cia 1 timetable</code>\n🪑 Type your <b>ID number</b> to find your exam seat.\n🤖 /ask a question about your notes.",
+        "ta": "👋 <b>{college} CampusBot</b>-க்கு வரவேற்கிறோம்!\n\nகல்லூரியின் எல்லா கோப்புகளும் ஒரே இடத்தில் ({n}).\n\n"
+              "🔎 <b>எதையும் தட்டச்சு செய்யுங்கள்</b> (தமிழ், English…), உதா.\n<code>cn qb</code> · <code>dbms unit 3</code> · "
+              "<code>cia 1 timetable</code>\n🪑 தேர்வு இருக்கை அறிய உங்கள் <b>ID எண்ணை</b> அனுப்புங்கள்.\n🤖 /ask குறிப்புகளைப் பற்றி கேள்வி கேளுங்கள்.",
+        "te": "👋 <b>{college} CampusBot</b>కి స్వాగతం!\n\nకాలేజీ ఫైళ్లన్నీ ఒకే చోట ({n}).\n\n"
+              "🔎 <b>ఏదైనా టైప్ చేయండి</b> (తెలుగు, English…), ఉదా.\n<code>cn qb</code> · <code>dbms unit 3</code> · "
+              "<code>cia 1 timetable</code>\n🪑 పరీక్ష సీటు కోసం మీ <b>ID నంబర్</b> పంపండి.\n🤖 /ask నోట్స్ గురించి ప్రశ్న అడగండి.",
+        "hi": "👋 <b>{college} CampusBot</b> में आपका स्वागत है!\n\nकॉलेज की सारी फ़ाइलें एक जगह ({n})।\n\n"
+              "🔎 <b>कुछ भी टाइप करें</b> (हिन्दी, English…), जैसे\n<code>cn qb</code> · <code>dbms unit 3</code> · "
+              "<code>cia 1 timetable</code>\n🪑 परीक्षा सीट जानने के लिए अपना <b>ID नंबर</b> भेजें।\n🤖 /ask नोट्स के बारे में सवाल पूछें।",
+    },
+    "ask_id": {
+        "en": "🪪 One-time setup: send your <b>ID number</b> (like <code>24JUCS224</code>). I'll use it for your class alerts and exam seat.",
+        "ta": "🪪 ஒருமுறை அமைப்பு: உங்கள் <b>ID எண்ணை</b> அனுப்புங்கள் (உதா. <code>24JUCS224</code>). வகுப்பு அறிவிப்புகள் மற்றும் தேர்வு இருக்கைக்கு இது பயன்படும்.",
+        "te": "🪪 ఒక్కసారి సెటప్: మీ <b>ID నంబర్</b> పంపండి (ఉదా. <code>24JUCS224</code>). క్లాస్ అలర్ట్‌లు, పరీక్ష సీటు కోసం వాడతాను.",
+        "hi": "🪪 एक बार की सेटिंग: अपना <b>ID नंबर</b> भेजें (जैसे <code>24JUCS224</code>)। इससे क्लास अलर्ट और परीक्षा सीट मिलेंगी।",
+    },
+    "id_saved": {
+        "en": "✅ Saved your ID <b>{sid}</b>{cls}.",
+        "ta": "✅ உங்கள் ID <b>{sid}</b> சேமிக்கப்பட்டது{cls}.",
+        "te": "✅ మీ ID <b>{sid}</b> సేవ్ అయింది{cls}.",
+        "hi": "✅ आपका ID <b>{sid}</b> सेव हो गया{cls}।",
+    },
+    "section_q": {
+        "en": "Which section are you in? (for class alerts)",
+        "ta": "நீங்கள் எந்த பிரிவு (section)? (வகுப்பு அறிவிப்புகளுக்கு)",
+        "te": "మీరు ఏ సెక్షన్? (క్లాస్ అలర్ట్‌ల కోసం)",
+        "hi": "आप किस सेक्शन में हैं? (क्लास अलर्ट के लिए)",
+    },
+    "skip": {"en": "Skip", "ta": "தவிர்", "te": "వదిలేయి", "hi": "छोड़ें"},
+    "class_saved": {
+        "en": "✅ You're in <b>{cls}</b>. You'll get your class's files and notices here.",
+        "ta": "✅ நீங்கள் <b>{cls}</b>. உங்கள் வகுப்பின் கோப்புகளும் அறிவிப்புகளும் இங்கே வரும்.",
+        "te": "✅ మీరు <b>{cls}</b>. మీ క్లాస్ ఫైళ్లు, నోటీసులు ఇక్కడ వస్తాయి.",
+        "hi": "✅ आप <b>{cls}</b> में हैं। आपकी क्लास की फ़ाइलें और सूचनाएँ यहाँ मिलेंगी।",
+    },
+    "results": {
+        "en": "🔎 <b>{n}</b> file(s) for “{q}”", "ta": "🔎 “{q}” க்கு <b>{n}</b> கோப்பு(கள்)",
+        "te": "🔎 “{q}” కోసం <b>{n}</b> ఫైల్(లు)", "hi": "🔎 “{q}” के लिए <b>{n}</b> फ़ाइल(ें)",
+    },
+    "page": {"en": "page {p}/{t}", "ta": "பக்கம் {p}/{t}", "te": "పేజీ {p}/{t}", "hi": "पेज {p}/{t}"},
+    "tap_file": {"en": "Tap a file to get it:", "ta": "கோப்பைப் பெற தட்டவும்:", "te": "ఫైల్ కోసం నొక్కండి:",
+                 "hi": "फ़ाइल पाने के लिए टैप करें:"},
+    "did_you_mean": {"en": "🤔 <b>Did you mean…</b>", "ta": "🤔 <b>இதையா கேட்டீர்கள்…</b>",
+                     "te": "🤔 <b>మీరు అడిగింది ఇదేనా…</b>", "hi": "🤔 <b>क्या आपका मतलब…</b>"},
+    "none_of_these": {"en": "❌ None of these", "ta": "❌ இவை இல்லை", "te": "❌ ఇవేవీ కావు", "hi": "❌ इनमें से कोई नहीं"},
+    "not_found": {
+        "en": "😕 “{q}” isn't uploaded yet.\n\nI've noted it for the admins. Try a shorter word (e.g. <code>dbms</code>) or browse a category.",
+        "ta": "😕 “{q}” இன்னும் பதிவேற்றப்படவில்லை.\n\nநிர்வாகிகளுக்கு தெரிவித்துவிட்டேன். சிறிய சொல்லை முயற்சிக்கவும் (உதா. <code>dbms</code>).",
+        "te": "😕 “{q}” ఇంకా అప్‌లోడ్ కాలేదు.\n\nఅడ్మిన్‌లకు తెలియజేశాను. చిన్న పదం ప్రయత్నించండి (ఉదా. <code>dbms</code>).",
+        "hi": "😕 “{q}” अभी अपलोड नहीं हुआ है।\n\nमैंने एडमिन को बता दिया है। छोटा शब्द आज़माएँ (जैसे <code>dbms</code>)।",
+    },
+    "too_many": {"en": "⏳ Too many searches in a minute. Please wait a little.",
+                 "ta": "⏳ ஒரு நிமிடத்தில் அதிக தேடல்கள். சிறிது நேரம் காத்திருங்கள்.",
+                 "te": "⏳ ఒక నిమిషంలో చాలా సెర్చ్‌లు. కొంచెం ఆగండి.",
+                 "hi": "⏳ एक मिनट में बहुत ज़्यादा खोज। थोड़ा रुकें।"},
+    "type_more": {"en": "Type at least 2 letters, e.g. <code>cn</code>.", "ta": "குறைந்தது 2 எழுத்துகள் தட்டச்சு செய்யுங்கள், உதா. <code>cn</code>.",
+                  "te": "కనీసం 2 అక్షరాలు టైప్ చేయండి, ఉదా. <code>cn</code>.", "hi": "कम से कम 2 अक्षर लिखें, जैसे <code>cn</code>।"},
+    "seat_none": {
+        "en": "🪑 I couldn't find <b>{roll}</b> in any seating plan yet. Seating plans usually come a day before exams; you'll get yours here automatically.",
+        "ta": "🪑 <b>{roll}</b> எந்த இருக்கை பட்டியலிலும் இன்னும் இல்லை. தேர்வுக்கு ஒரு நாள் முன் வரும்; உங்களுக்கு இங்கே தானாக அனுப்பப்படும்.",
+        "te": "🪑 <b>{roll}</b> ఇంకా ఏ సీటింగ్ ప్లాన్‌లోనూ లేదు. పరీక్షకు ఒక రోజు ముందు వస్తుంది; మీకు ఇక్కడే ఆటోమేటిక్‌గా వస్తుంది.",
+        "hi": "🪑 <b>{roll}</b> अभी किसी सीटिंग प्लान में नहीं मिला। यह परीक्षा से एक दिन पहले आता है; आपको यहीं अपने-आप मिल जाएगा।",
+    },
+    "seat_past": {
+        "en": "🪑 Your last seating plan (<b>{day}</b>) for <b>{roll}</b> is over. The plan for your next exam isn't uploaded yet; you'll get it here as soon as it is.",
+        "ta": "🪑 <b>{roll}</b> உங்கள் கடைசி இருக்கை பட்டியல் (<b>{day}</b>) முடிந்துவிட்டது. அடுத்த தேர்வுக்கான பட்டியல் இன்னும் வரவில்லை; வந்தவுடன் இங்கே அனுப்பப்படும்.",
+        "te": "🪑 <b>{roll}</b> మీ చివరి సీటింగ్ ప్లాన్ (<b>{day}</b>) అయిపోయింది. తర్వాతి పరీక్ష ప్లాన్ ఇంకా రాలేదు; రాగానే ఇక్కడ పంపుతాను.",
+        "hi": "🪑 <b>{roll}</b> आपका पिछला सीटिंग प्लान (<b>{day}</b>) खत्म हो चुका है। अगली परीक्षा का प्लान अभी नहीं आया; आते ही यहाँ भेज दूँगा।",
+    },
+    "seat_check": {"en": "Always double-check with the notice board.", "ta": "நோட்டீஸ் போர்டிலும் சரிபார்க்கவும்.",
+                   "te": "నోటీస్ బోర్డ్‌లో కూడా చెక్ చేయండి.", "hi": "नोटिस बोर्ड पर भी ज़रूर देखें।"},
+    "seat_alert": {
+        "en": "🪑 <b>Your seat</b> ({title})\n<b>{where}</b>\nID: {roll}",
+        "ta": "🪑 <b>உங்கள் இருக்கை</b> ({title})\n<b>{where}</b>\nID: {roll}",
+        "te": "🪑 <b>మీ సీటు</b> ({title})\n<b>{where}</b>\nID: {roll}",
+        "hi": "🪑 <b>आपकी सीट</b> ({title})\n<b>{where}</b>\nID: {roll}",
+    },
+    "newest": {"en": "🆕 <b>Newest files</b>", "ta": "🆕 <b>புதிய கோப்புகள்</b>", "te": "🆕 <b>కొత్త ఫైళ్లు</b>",
+               "hi": "🆕 <b>नई फ़ाइलें</b>"},
+    "empty_cat": {"en": "{cat}: nothing here yet.", "ta": "{cat}: இன்னும் எதுவும் இல்லை.", "te": "{cat}: ఇంకా ఏమీ లేదు.",
+                  "hi": "{cat}: अभी कुछ नहीं है।"},
+    "no_files": {"en": "No files yet.", "ta": "இன்னும் கோப்புகள் இல்லை.", "te": "ఇంకా ఫైళ్లు లేవు.", "hi": "अभी कोई फ़ाइल नहीं।"},
+    "file_gone": {"en": "Sorry, that file was removed. Try searching for it.", "ta": "மன்னிக்கவும், அந்த கோப்பு நீக்கப்பட்டது. தேடிப் பாருங்கள்.",
+                  "te": "క్షమించండి, ఆ ఫైల్ తీసేశారు. సెర్చ్ చేసి చూడండి.", "hi": "माफ़ कीजिए, वह फ़ाइल हटा दी गई। खोजकर देखें।"},
+    "newest_version": {"en": "🔁 <i>This is the newest version.</i>", "ta": "🔁 <i>இது புதிய பதிப்பு.</i>",
+                       "te": "🔁 <i>ఇది కొత్త వెర్షన్.</i>", "hi": "🔁 <i>यह नया संस्करण है।</i>"},
+    "not_this": {"en": "🔎 Not this? See {n} more", "ta": "🔎 இது இல்லையா? மேலும் {n}", "te": "🔎 ఇది కాదా? ఇంకా {n}",
+                 "hi": "🔎 यह नहीं? {n} और देखें"},
+    "wrong_file": {"en": "❌ Wrong file?", "ta": "❌ தவறான கோப்பா?", "te": "❌ తప్పు ఫైలా?", "hi": "❌ ग़लत फ़ाइल?"},
+    "wrong_thanks": {"en": "Thanks! I told the admins.", "ta": "நன்றி! நிர்வாகிகளுக்கு தெரிவித்தேன்.",
+                     "te": "ధన్యవాదాలు! అడ్మిన్‌లకు చెప్పాను.", "hi": "धन्यवाद! मैंने एडमिन को बता दिया।"},
+    "share": {"en": "🔗 Share", "ta": "🔗 பகிர்", "te": "🔗 షేర్", "hi": "🔗 शेयर"},
+    "only_admins": {
+        "en": "📥 Only class reps, teachers, HODs and the dean can add files. To find a file, just type a word like <code>cn qb</code>.",
+        "ta": "📥 CR, ஆசிரியர்கள், HOD மற்றும் டீன் மட்டுமே கோப்புகளைச் சேர்க்க முடியும். கோப்பைக் கண்டுபிடிக்க <code>cn qb</code> போன்ற சொல்லைத் தட்டச்சு செய்யுங்கள்.",
+        "te": "📥 CR, టీచర్లు, HOD, డీన్ మాత్రమే ఫైళ్లు జోడించగలరు. ఫైల్ కోసం <code>cn qb</code> లాంటి పదం టైప్ చేయండి.",
+        "hi": "📥 सिर्फ़ CR, टीचर, HOD और डीन फ़ाइलें जोड़ सकते हैं। फ़ाइल ढूँढने के लिए <code>cn qb</code> जैसा शब्द लिखें।",
+    },
+    "ask_intro": {
+        "en": "🤖 Ask about your notes, e.g. <code>/ask topics in cn unit 3</code>",
+        "ta": "🤖 உங்கள் குறிப்புகளைப் பற்றி கேளுங்கள், உதா. <code>/ask cn unit 3 topics</code>",
+        "te": "🤖 మీ నోట్స్ గురించి అడగండి, ఉదా. <code>/ask cn unit 3 topics</code>",
+        "hi": "🤖 अपने नोट्स के बारे में पूछें, जैसे <code>/ask cn unit 3 topics</code>",
+    },
+    "ask_off": {"en": "🤖 Ask mode isn't switched on yet. You can still search files by typing a word.",
+                "ta": "🤖 கேள்வி முறை இன்னும் இயக்கப்படவில்லை. சொல்லைத் தட்டச்சு செய்து கோப்புகளைத் தேடலாம்.",
+                "te": "🤖 Ask మోడ్ ఇంకా ఆన్ కాలేదు. పదం టైప్ చేసి ఫైళ్లు వెతకవచ్చు.",
+                "hi": "🤖 Ask मोड अभी चालू नहीं है। शब्द लिखकर फ़ाइलें खोज सकते हैं।"},
+    "ask_busy": {"en": "🤖 The AI is busy right now. Please try again in a minute.",
+                 "ta": "🤖 AI இப்போது பிஸியாக உள்ளது. ஒரு நிமிடம் கழித்து முயற்சிக்கவும்.",
+                 "te": "🤖 AI ఇప్పుడు బిజీగా ఉంది. ఒక నిమిషం తర్వాత ప్రయత్నించండి.",
+                 "hi": "🤖 AI अभी व्यस्त है। एक मिनट बाद फिर कोशिश करें।"},
+    "ask_none": {"en": "🤖 I couldn't find the answer in the uploaded files. Try searching for the file, or ask your teacher.",
+                 "ta": "🤖 பதிவேற்றிய கோப்புகளில் பதில் கிடைக்கவில்லை. கோப்பைத் தேடுங்கள் அல்லது ஆசிரியரிடம் கேளுங்கள்.",
+                 "te": "🤖 అప్‌లోడ్ చేసిన ఫైళ్లలో సమాధానం దొరకలేదు. ఫైల్ వెతకండి లేదా టీచర్‌ని అడగండి.",
+                 "hi": "🤖 अपलोड की गई फ़ाइलों में जवाब नहीं मिला। फ़ाइल खोजें या टीचर से पूछें।"},
+    "ask_head": {"en": "🤖 <b>From your college files:</b>", "ta": "🤖 <b>உங்கள் கல்லூரி கோப்புகளிலிருந்து:</b>",
+                 "te": "🤖 <b>మీ కాలేజీ ఫైళ్ల నుంచి:</b>", "hi": "🤖 <b>आपकी कॉलेज फ़ाइलों से:</b>"},
+    "ask_note": {"en": "<i>AI answer based only on the files below. Please check them.</i>",
+                 "ta": "<i>கீழே உள்ள கோப்புகளை மட்டும் வைத்து AI பதில். சரிபார்க்கவும்.</i>",
+                 "te": "<i>కింది ఫైళ్ల ఆధారంగా మాత్రమే AI సమాధానం. ఒకసారి చెక్ చేయండి.</i>",
+                 "hi": "<i>सिर्फ़ नीचे की फ़ाइलों पर आधारित AI जवाब। कृपया जाँच लें।</i>"},
+    "new_in": {"en": "🔔 New for {who}", "ta": "🔔 {who}-க்கு புதியது", "te": "🔔 {who} కోసం కొత్తది", "hi": "🔔 {who} के लिए नया"},
+    "updated_in": {"en": "🔁 Updated for {who}", "ta": "🔁 {who}-க்கு புதுப்பிக்கப்பட்டது", "te": "🔁 {who} కోసం అప్‌డేట్",
+                   "hi": "🔁 {who} के लिए अपडेट"},
+    "notice": {"en": "📣 <b>Notice</b> from {who}", "ta": "📣 {who} இடமிருந்து <b>அறிவிப்பு</b>",
+               "te": "📣 {who} నుంచి <b>నోటీసు</b>", "hi": "📣 {who} की ओर से <b>सूचना</b>"},
+    "muted": {"en": "🔕 Class alerts are off. Send /alerts to turn them on.", "ta": "🔕 வகுப்பு அறிவிப்புகள் நிறுத்தப்பட்டன. இயக்க /alerts அனுப்பவும்.",
+              "te": "🔕 క్లాస్ అలర్ట్‌లు ఆఫ్. ఆన్ చేయడానికి /alerts పంపండి.", "hi": "🔕 क्लास अलर्ट बंद। चालू करने के लिए /alerts भेजें।"},
+    "unmuted": {"en": "🔔 Class alerts are on.", "ta": "🔔 வகுப்பு அறிவிப்புகள் இயங்குகின்றன.", "te": "🔔 క్లాస్ అలర్ట్‌లు ఆన్.",
+                "hi": "🔔 क्लास अलर्ट चालू हैं।"},
+    "help": {
+        "en": "<b>How to use</b>\n🔎 Type what you need: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
+              "Any language is fine.\n🪑 Type your ID to find your exam seat (/myseat).\n🤖 /ask a question about the notes.\n"
+              "🆕 /latest newest files · 🔔 /alerts class alerts on/off · 🪪 /myid change your ID",
+        "ta": "<b>பயன்படுத்தும் முறை</b>\n🔎 தேவையானதைத் தட்டச்சு செய்யுங்கள்: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
+              "எந்த மொழியும் பரவாயில்லை.\n🪑 தேர்வு இருக்கைக்கு உங்கள் ID-ஐ அனுப்புங்கள் (/myseat).\n🤖 /ask குறிப்புகளைப் பற்றி கேளுங்கள்.\n"
+              "🆕 /latest புதிய கோப்புகள் · 🔔 /alerts அறிவிப்புகள் · 🪪 /myid ID மாற்ற",
+        "te": "<b>ఎలా వాడాలి</b>\n🔎 కావలసింది టైప్ చేయండి: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
+              "ఏ భాష అయినా పర్వాలేదు.\n🪑 పరీక్ష సీటు కోసం మీ ID పంపండి (/myseat).\n🤖 /ask నోట్స్ గురించి అడగండి.\n"
+              "🆕 /latest కొత్త ఫైళ్లు · 🔔 /alerts అలర్ట్‌లు · 🪪 /myid ID మార్చండి",
+        "hi": "<b>कैसे इस्तेमाल करें</b>\n🔎 जो चाहिए लिखें: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>। "
+              "कोई भी भाषा चलेगी।\n🪑 परीक्षा सीट के लिए अपना ID भेजें (/myseat)।\n🤖 /ask नोट्स के बारे में पूछें।\n"
+              "🆕 /latest नई फ़ाइलें · 🔔 /alerts अलर्ट · 🪪 /myid ID बदलें",
+    },
+    "expired": {"en": "That button is out of date.", "ta": "அந்த பொத்தான் பழையது.", "te": "ఆ బటన్ పాతది.", "hi": "यह बटन पुराना है।"},
+}
+
+
+def t(key: str, lang: str = "en", **kw) -> str:
+    table = T.get(key, {})
+    text = table.get(lang) or table.get("en") or key
+    try:
+        return text.format(**kw)
+    except (KeyError, IndexError):
+        return text
