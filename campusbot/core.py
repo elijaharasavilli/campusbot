@@ -78,7 +78,15 @@ class Toast:
     text: str  # small pop-up after a button press
 
 
-Reply = Text | SendDoc | Notify | PersonalNotify | Toast
+@dataclass
+class RunJob:
+    """Ask the app to run a scheduled job now (the nightly backup needs the app to send a file)."""
+
+    name: str
+    report_to: int = 0
+
+
+Reply = Text | SendDoc | Notify | PersonalNotify | Toast | RunJob
 
 
 @dataclass
@@ -142,6 +150,18 @@ class RateLimiter:
             return True
 
 
+def dept_code_words(text: str) -> list[str]:
+    """'CS CSE, AIDS→ADS; AIML = AML' -> ['CS', 'CSE', 'AIDS', 'ADS', 'AIML', 'AML'].
+
+    Tolerant of whatever a phone keyboard or a copy-paste adds: invisible characters, arrows, '=', ':', line breaks,
+    bullets, a repeated '/deptcode', or the bot's @name."""
+    import unicodedata
+
+    clean = "".join(" " if unicodedata.category(ch) in ("Cf", "Zs", "Zl", "Zp") else ch for ch in text or "")
+    clean = re.sub(r"(?i)/?deptcode(@\w+)?", " ", clean)
+    return [w.upper() for w in re.findall(r"[A-Za-z]{1,10}", clean)]
+
+
 def split_commands(text: str) -> list[tuple[str, str]]:
     """'/deptcode CS CSE\n/sections A B C D' -> [('deptcode', 'CS CSE'), ('sections', 'A B C D')].
 
@@ -157,7 +177,7 @@ def split_commands(text: str) -> list[tuple[str, str]]:
     return [(n, a.strip()) for n, a in out if n]
 
 
-TOP_ONLY = {"broadcast", "stats", "aistatus", "reindex"}  # whole-college tools: owner and dean
+TOP_ONLY = {"broadcast", "stats", "aistatus", "reindex", "jobs"}  # whole-college tools: owner and dean
 SEARCH_TOOLS = {"alias", "unalias", "forget"}  # change search for everyone: owner, dean, HOD
 
 
@@ -341,6 +361,47 @@ class Brain:
             return [Text(t("ask_id", self.lang(user)))]
         return self._seat(user, p.student_id, p.student_id) or []
 
+    def myexams(self, user: User) -> list[Reply]:
+        from .jobs import my_exams_text
+
+        self.store.touch_user(user.id, user.name, user.username)
+        return [Text(my_exams_text(self, user.id, self.lang(user), local_today()))]
+
+    def jobs_cmd(self, user: User, arg: str) -> list[Reply]:
+        from . import jobs
+
+        parts = arg.split()
+        names = {j.name: j for j in jobs.JOBS}
+        if len(parts) == 2 and parts[0] == "run" and parts[1] in names:
+            today = local_today()
+            if parts[1] == "reminder":
+                items = jobs.reminder_items(self, today)
+                if not items:
+                    return [Text("⏰ Nobody has an exam or a seat tomorrow, so no reminders to send.")]
+                return [Text(f"⏰ Sending tomorrow's reminder to {len(items)} student(s)…"), PersonalNotify(items)]
+            if parts[1] == "report":
+                items = jobs.report_items(self, today)
+                return [Text(f"📊 Sending the weekly report to {len(items)} person(s)…"), PersonalNotify(items)]
+            return [Text("💾 Making a backup now…"), RunJob("backup", user.id)]
+        if len(parts) == 2 and parts[0] in names and re.fullmatch(r"\d{1,2}:\d{2}", parts[1]):
+            h, m = map(int, parts[1].split(":"))
+            if h > 23 or m > 59:
+                return [Text("Use a 24-hour time like <code>19:30</code>.")]
+            times = self.store.get_setting("job_times", {}) or {}
+            times[parts[0]] = f"{h:02d}:{m:02d}"
+            self.store.set_setting("job_times", times)
+            return [Text(f"✅ {esc(names[parts[0]].label)} now at <b>{h:02d}:{m:02d}</b> (India time).")]
+        runs = self.store.get_setting("job_runs", {}) or {}
+        lines = ["🕒 <b>Automatic jobs</b> (India time)", ""]
+        for j in jobs.JOBS:
+            when = jobs.job_time(self.store, j).strftime("%H:%M")
+            lines.append(f"{esc(j.label)}: <b>{when}</b> · last: {esc(runs.get(j.name, 'never'))}")
+        n = len(self.store.exams_between(local_today().isoformat(), "9999-12-31"))
+        lines += ["", f"📅 Coming exams in the calendar: {n}",
+                  "", "Run one now: <code>/jobs run reminder</code> · <code>/jobs run report</code> · "
+                  "<code>/jobs run backup</code>", "Change a time: <code>/jobs reminder 20:00</code>"]
+        return [Text("\n".join(lines))]
+
     def mute(self, user: User, on: bool) -> list[Reply]:
         self.store.touch_user(user.id, user.name, user.username)
         self.store.set_profile(user.id, muted=on)
@@ -367,6 +428,8 @@ class Brain:
             "👥 <b>Combined classes:</b> <code>/combine cnlab = 3rd year CSE-A, 3rd year CYS-A</code>, then "
             "<code>#cnlab</code> in a caption or <code>/notice #cnlab …</code> · /groups · /uncombine cnlab",
             "📊 /classstats: how many of your students joined, by class and section",
+            "📅 Upload an exam timetable (#tt): the bot reads the dates into the exam calendar (/myexams) and "
+            "reminds each student the evening before, with their seat.",
             "",
             "👥 <b>People:</b> <code>/invite hod CSE</code> · <code>/invite teacher 3rd year CSE-B</code> · "
             "<code>/invite cr 3rd year CSE-B</code> (send them the link)",
@@ -378,7 +441,8 @@ class Brain:
         if r.name in ("owner", "dean", "hod"):
             lines.append("🔤 <b>Search:</b> /alias cd computer design · /aliases · /forget cd qb")
         if r.name in ("owner", "dean"):
-            lines += ["⚙️ <b>College:</b> /deptcode AD ADS · /exams CIA 1, CIA 2, Semester · /sections A B C D",
+            lines += ["🕒 /jobs: evening exam reminders, Monday report, nightly backup (run now or change times)",
+                      "⚙️ <b>College:</b> /deptcode AD ADS · /exams CIA 1, CIA 2, Semester · /sections A B C D",
                       "/stats · /broadcast message · /aistatus · /reindex"]
         lines.append("🎒 /studentview: see the bot as a student does")
         return [Text("\n".join(lines))]
@@ -781,6 +845,16 @@ class Brain:
                                category=category, tags=" ".join(tags), body=body, uploaded_by=user.id, ocr=ocr,
                                audience=audience)
         notes = []
+        if category in ("tt", "circular", "other") and body:  # exam timetable? fill the exam calendar
+            from .jobs import pretty_day, read_exams
+
+            events = read_exams(self.ai, body, local_today())
+            self.store.set_exams(d.id, events)
+            if events:
+                first = events[0]
+                notes.append(f"📅 Exam calendar: found {len(events)} exam(s), first <b>{esc(first[2])}</b> on "
+                             f"{pretty_day(first[0])}{' ' + first[1] if first[1] else ''}. Students see them in "
+                             "/myexams and get a reminder the evening before.")
         for old in older:  # same title + same category + same class = a new version of that file
             self.store.replace_doc(old.id, d.id)
             notes.append(f"🔁 Replaces #{old.id} (old version retired; its share link now opens this one)")
@@ -1185,12 +1259,14 @@ class Brain:
             return [Text("Only the owner or the dean can change college settings.")]
         if name == "deptcode":
             # one pair, or many lines at once: "/deptcode CS CSE\n/deptcode AIDS ADS" or "CS CSE, AIDS ADS"
-            parts = [x for x in re.split(r"[\s,;]+", arg) if x and not x.lower().startswith("/deptcode")]
+            parts = dept_code_words(arg)
             codes = self.store.get_setting("dept_codes", {})
-            if not parts or len(parts) % 2 or not all(re.fullmatch(r"[A-Za-z]{1,8}", x) for x in parts):
+            if not parts or len(parts) % 2:
                 shown = ", ".join(f"{k}→{v}" for k, v in sorted({"CS": "CSE", **codes}.items()))
+                got = f"\nI read: <code>{esc(' '.join(parts))}</code> ({len(parts)} words; they must come in pairs)" \
+                    if parts else ""
                 return [Text("Usage: <code>/deptcode AD ADS</code> (ID letters → department). Several at once:\n"
-                             "<code>/deptcode CS CSE, AIDS ADS, AIML AML</code>\nNow: " + esc(shown))]
+                             f"<code>/deptcode CS CSE, AIDS ADS, AIML AML</code>{got}\nNow: " + esc(shown))]
             pairs = [(parts[i].upper(), parts[i + 1].upper()) for i in range(0, len(parts), 2)]
             codes.update(dict(pairs))
             self.store.set_setting("dept_codes", codes)
@@ -1254,6 +1330,8 @@ class Brain:
             return self.uncombine(user, arg)
         if name in ("classstats", "mystats"):
             return self.class_stats(user)
+        if name == "jobs":
+            return self.jobs_cmd(user, arg)
         if name in ("deptcode", "exams", "sections"):
             return self.settings_cmd(user, name, arg)
         if name == "stats":

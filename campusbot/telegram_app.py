@@ -24,7 +24,20 @@ from telegram.constants import ChatType, ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter, TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from .core import Brain, Button, FileInfo, Notify, PersonalNotify, Reply, SendDoc, Text, Toast, User, split_commands
+from .core import (
+    Brain,
+    Button,
+    FileInfo,
+    Notify,
+    PersonalNotify,
+    Reply,
+    RunJob,
+    SendDoc,
+    Text,
+    Toast,
+    User,
+    split_commands,
+)
 from .extract import extract
 
 log = logging.getLogger("campusbot")
@@ -35,7 +48,7 @@ TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md")
 ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "setcat", "broadcast",
                   "addadmin", "removeadmin", "admins", "alias", "unalias", "aliases", "forget", "aistatus",
                   "studentview", "invite", "setrole", "removerole", "team", "notice", "deptcode", "exams", "sections",
-                  "combine", "groups", "uncombine", "classstats", "mystats"]
+                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs"]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -131,6 +144,7 @@ class TelegramBot:
     def __init__(self, brain: Brain):
         self.brain = brain
         self.groups: dict[str, tuple[str, float]] = {}  # media_group_id -> (caption, time) for albums
+        self.first_tick = 20.0  # seconds after start-up before the first scheduled-job check
 
     # ---------------------------------------------------------------- rendering
     async def render(self, update: Update, context: ContextTypes.DEFAULT_TYPE, replies: list[Reply]) -> None:
@@ -159,6 +173,8 @@ class TelegramBot:
                             "bot). An admin needs to upload it again.")
                 elif isinstance(r, (Notify, PersonalNotify)):
                     context.application.create_task(self.notify(context, r, chat_id))
+                elif isinstance(r, RunJob) and r.name == "backup":
+                    context.application.create_task(self.send_backup(context.bot, report_to=r.report_to))
             except Forbidden:
                 if update.effective_user:
                     await asyncio.to_thread(self.brain.store.mark_blocked, update.effective_user.id)
@@ -377,6 +393,78 @@ class TelegramBot:
         arg = " ".join(context.args or [])
         await self.render(update, context, await asyncio.to_thread(self.brain.myid, user_of(update), arg))
 
+    async def on_myexams(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.myexams, user_of(update)))
+
+    # ---------------------------------------------------------------- scheduled jobs
+    async def send_backup(self, bot, report_to: int = 0) -> bool:
+        from . import jobs
+
+        target = jobs.backup_target(self.brain)
+        if not target:
+            return False
+        try:
+            data = await asyncio.to_thread(self.brain.store.backup)
+            await bot.send_document(target, document=data, filename=jobs.backup_name(),
+                                    caption=f"💾 CampusBot backup ({len(data) // 1024 + 1} KB). Keep it; restore with "
+                                            "python -m campusbot.backup restore FILE")
+            if report_to and report_to != target:
+                await bot.send_message(report_to, "💾 Backup sent to the storage channel.")
+            return True
+        except (TelegramError, OSError) as e:
+            log.warning("backup failed: %s", e)
+            if report_to:
+                try:
+                    await bot.send_message(report_to, f"⚠️ Backup failed: {e}")
+                except TelegramError:
+                    pass
+            return False
+
+    async def run_job(self, bot, job) -> None:
+        from . import jobs
+
+        if job.name == "backup":
+            await self.send_backup(bot)
+            return
+        today = jobs.now_local().date()
+        build = jobs.reminder_items if job.name == "reminder" else jobs.report_items
+        items = await asyncio.to_thread(build, self.brain, today)
+        if not items:
+            return
+        owners = sorted(u for u in self.brain.s.owner_ids if u > 0)
+        if "tg" not in self.brain.outbox.senders:
+            self.brain.outbox.register("tg", self.sender(bot))
+        counts = await self.brain.outbox.deliver(items, None)
+        log.info("job %s: %s", job.name, counts)
+        if owners and job.name == "reminder":
+            try:
+                await bot.send_message(owners[0], f"⏰ Tonight's exam reminders: {counts.get('ok', 0)} sent, "
+                                                  f"{counts.get('skip', 0) + counts.get('fail', 0)} not delivered.")
+            except TelegramError:
+                pass
+
+    async def scheduler(self, app: Application) -> None:
+        """Every minute: run any job that is due (exam reminders, weekly report, backup). Never crashes the bot."""
+        from . import jobs
+
+        await asyncio.sleep(self.first_tick)
+        while True:
+            try:
+                for job in await asyncio.to_thread(jobs.due, self.brain.store):
+                    await asyncio.to_thread(jobs.mark_done, self.brain.store, job)  # first, so it never repeats
+                    log.info("running scheduled job %s", job.name)
+                    await self.run_job(app.bot, job)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - a scheduled job must never take the bot down
+                log.exception("scheduled job failed")
+            await asyncio.sleep(60)
+
+    async def post_shutdown(self, app: Application) -> None:
+        task = getattr(self, "_scheduler_task", None)
+        if task:
+            task.cancel()
+
     async def on_myseat(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self.render(update, context, await asyncio.to_thread(self.brain.myseat, user_of(update)))
 
@@ -407,7 +495,7 @@ class TelegramBot:
 
     async def post_init(self, app: Application) -> None:
         cmds = [BotCommand("start", "Menu"), BotCommand("latest", "Newest files"),
-                BotCommand("myseat", "My exam seat"), BotCommand("ask", "Ask a question about the notes"),
+                BotCommand("myseat", "My exam seat"), BotCommand("myexams", "My coming exams"), BotCommand("ask", "Ask a question about the notes"),
                 BotCommand("alerts", "Class alerts on/off"), BotCommand("myid", "My ID number"),
                 BotCommand("find", "Search: /find cn qb"), BotCommand("help", "How to use")]
         try:
@@ -421,10 +509,13 @@ class TelegramBot:
                 threading.Thread(target=self.brain.backfill, name="backfill", daemon=True).start()
         except TelegramError as e:
             log.warning("could not set bot commands: %s", e)
+        if self.brain.s.jobs_enabled:
+            self._scheduler_task = asyncio.get_running_loop().create_task(self.scheduler(app))
 
     # ---------------------------------------------------------------- wiring
     def build(self) -> Application:
-        builder = Application.builder().token(self.brain.s.token).post_init(self.post_init).concurrent_updates(8)
+        builder = (Application.builder().token(self.brain.s.token).post_init(self.post_init)
+                   .post_shutdown(self.post_shutdown).concurrent_updates(8))
         if self.brain.s.telegram_api:  # tests, or a self-hosted Bot API server
             builder = builder.base_url(f"{self.brain.s.telegram_api}/bot").base_file_url(
                 f"{self.brain.s.telegram_api}/file/bot")
@@ -440,6 +531,7 @@ class TelegramBot:
         app.add_handler(CommandHandler("profile", self.on_profile))
         app.add_handler(CommandHandler("myid", self.on_myid))
         app.add_handler(CommandHandler("myseat", self.on_myseat))
+        app.add_handler(CommandHandler("myexams", self.on_myexams))
         app.add_handler(CommandHandler("ask", self.on_ask))
         app.add_handler(CommandHandler("reindex", self.on_reindex))
         app.add_handler(CommandHandler(ADMIN_COMMANDS, self.on_admin_command))
@@ -473,7 +565,8 @@ def run_webhook(brain: Brain) -> None:
 
     s = brain.s
     secret = webhook_secret(s)
-    app = TelegramBot(brain).build()
+    tbot = TelegramBot(brain)
+    app = tbot.build()
     path = f"/telegram/{secret[:16]}"
 
     async def health(request: Request) -> JSONResponse:
@@ -498,12 +591,14 @@ def run_webhook(brain: Brain) -> None:
     async def lifespan(_web):
         await app.initialize()
         await app.start()
+        await tbot.post_init(app)  # PTB only calls post_init itself in its own run_polling/run_webhook helpers
         await app.bot.set_webhook(f"{s.webhook_url}{path}", secret_token=secret,
                                   allowed_updates=Update.ALL_TYPES, drop_pending_updates=False)
         log.info("webhook set to %s/telegram/…", s.webhook_url)
         try:
             yield
         finally:
+            await tbot.post_shutdown(app)
             await app.stop()
             await app.shutdown()
 

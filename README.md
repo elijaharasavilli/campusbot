@@ -11,7 +11,7 @@ their own exam room, without asking anyone in a group.
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0b0b0c?logo=python&logoColor=C6F432)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-C6F432?labelColor=0b0b0c&logo=telegram)
 ![WhatsApp](https://img.shields.io/badge/WhatsApp-Cloud%20API-C6F432?labelColor=0b0b0c&logo=whatsapp)
-![Tests](https://img.shields.io/badge/tests-155%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-167%20passing-C6F432?labelColor=0b0b0c)
 ![Search](https://img.shields.io/badge/search%20benchmark-29%2F30%20without%20AI-C6F432?labelColor=0b0b0c)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-C6F432?labelColor=0b0b0c)
 
@@ -36,6 +36,10 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
 - 🪑 **Your seat comes to you:** when a seating plan is uploaded, every student gets a personal message with their
   own hall, row and seat ("Lecture Hall 8 · Row 5 · Seat 34"), read from the real two-halls-per-page PDF tables.
   `/myseat` any time, or type any roll number to look one up.
+- ⏰ **Reminded the evening before:** at 7 PM every student gets tomorrow's exams and their own seat, in their
+  language ("நாளை, Thu 3 Dec: 📝 Computer Networks (FN) · 🪑 Lecture Hall 8 · Row 5 · Seat 34").
+- 📅 `/myexams`: the exam calendar, read automatically from the exam timetables staff upload (AI, with a plain
+  line reader as backup), with the seat for each day once the seating plan is out.
 - 📅 **Never an old room:** the bot reads the exam date on each plan ("DATE: 30.11.2026 FN"). Finished exams are
   never shown; on 2 Dec you get the 3 Dec plan, not the 30 Nov one. If the next plan isn't out yet, it says so.
   It also understands ranges like `21A91A0501 – 0560 : Room 204` and JNTU-style numbers like `05A1`.
@@ -67,6 +71,10 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
   `/notice #cnlab …` reaches every class in it. Staff of any class in the group can post and manage.
 - 🤖 **Send a file with no caption:** the AI reads it and files it ("CIA 1 Timetable 3rd year" under Timetable).
 - 📊 `/classstats`: each teacher/HOD sees how many of their students joined, by class, section and language.
+- 📬 **Monday report** for each HOD, the dean and the owner: students joined, new files, and what students searched
+  for but didn't find (so staff know what to upload).
+- 💾 **Nightly backup** of the whole database to your private Telegram channel; `python -m campusbot.backup restore`.
+  `/jobs` shows the schedule, runs a job now or changes its time.
 - 🔒 Everyone can only rename, delete or send files of their own scope (a CR can't touch the HOD's files).
   College-wide tools (`/broadcast`, `/stats`) are for the owner and the dean.
 - ⚙️ Works for any college: `/deptcode CS CSE, AIDS ADS` (ID letters → department; students who joined earlier
@@ -171,7 +179,7 @@ python -m campusbot
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                    # 155 tests on SQLite
+pytest                                    # 167 tests on SQLite
 CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
 ```
 
@@ -185,6 +193,8 @@ The tests cover:
 - roles, invites and scopes; student ID parsing; class and combined-class audiences, notices and personal seat alerts
 - seating plans: hall/row/seat from a real-format two-halls-per-page table, exam dates, finished exams never shown
 - the AI features with a fake model: notice translation, auto-filing uploads; every command in the help is wired up
+- scheduled jobs: exam calendar reading, evening reminders, weekly reports, backup + restore (SQLite and Postgres),
+  the scheduler's once-per-day rule, and cloud mode running the start-up work
 - the four languages (every text exists in all four, replies follow the message language)
 - the WhatsApp adapter against a fake Meta Graph API: signatures, buttons and lists, the file bridge, the 24 h rule
 - profiles, new versions, learning from taps, and student view
@@ -195,6 +205,6 @@ The tests cover:
 
 - A web stats page for the HOD
 - More colleges on one bot (each college's files only for its own students)
-- A reminder the evening before each exam with the student's seat
+- Polls for CRs, "ask your CR" doubt box
 
 MIT licensed. Made by Elijah Arasavilli.

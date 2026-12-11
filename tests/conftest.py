@@ -12,7 +12,7 @@ STUDENT = User(2, "Ravi", "ravi")
 
 @pytest.fixture
 def settings():
-    return Settings(token="1:abc", owner_ids=frozenset({1}), database_url="sqlite://", college="Test College",
+    return Settings(token="1:abc", owner_ids=frozenset({1}), database_url="sqlite://", college="Test College", jobs_enabled=False,
                     bot_username="test_campus_bot", rate_per_min=1000, page_size=3)
 
 

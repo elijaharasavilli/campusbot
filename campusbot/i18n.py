@@ -104,6 +104,20 @@ T: dict[str, dict[str, str]] = {
         "te": "🪑 <b>{roll}</b> మీ చివరి సీటింగ్ ప్లాన్ (<b>{day}</b>) అయిపోయింది. తర్వాతి పరీక్ష ప్లాన్ ఇంకా రాలేదు; రాగానే ఇక్కడ పంపుతాను.",
         "hi": "🪑 <b>{roll}</b> आपका पिछला सीटिंग प्लान (<b>{day}</b>) खत्म हो चुका है। अगली परीक्षा का प्लान अभी नहीं आया; आते ही यहाँ भेज दूँगा।",
     },
+    "reminder": {
+        "en": "⏰ <b>Tomorrow, {day}</b>\n{lines}\n\nAll the best! 🍀",
+        "ta": "⏰ <b>நாளை, {day}</b>\n{lines}\n\nவாழ்த்துகள்! 🍀",
+        "te": "⏰ <b>రేపు, {day}</b>\n{lines}\n\nఆల్ ది బెస్ట్! 🍀",
+        "hi": "⏰ <b>कल, {day}</b>\n{lines}\n\nशुभकामनाएँ! 🍀",
+    },
+    "myexams_head": {"en": "📅 <b>Your coming exams</b>", "ta": "📅 <b>உங்கள் வரும் தேர்வுகள்</b>",
+                     "te": "📅 <b>మీ రాబోయే పరీక్షలు</b>", "hi": "📅 <b>आपकी आने वाली परीक्षाएँ</b>"},
+    "myexams_none": {
+        "en": "📅 No coming exams found yet. When staff upload an exam timetable, your exams show here and you get a reminder the evening before.",
+        "ta": "📅 வரும் தேர்வுகள் இன்னும் இல்லை. தேர்வு அட்டவணை பதிவேற்றப்பட்டதும் இங்கே காட்டப்படும், முந்தைய மாலை நினைவூட்டல் வரும்.",
+        "te": "📅 రాబోయే పరీక్షలు ఇంకా లేవు. పరీక్షల టైమ్‌టేబుల్ అప్‌లోడ్ అయ్యాక ఇక్కడ కనిపిస్తాయి, ముందు రోజు సాయంత్రం గుర్తుచేస్తాను.",
+        "hi": "📅 अभी कोई आने वाली परीक्षा नहीं मिली। परीक्षा टाइमटेबल अपलोड होते ही यहाँ दिखेंगी और एक दिन पहले शाम को याद दिलाऊँगा।",
+    },
     "seat_check": {"en": "Always double-check with the notice board.", "ta": "நோட்டீஸ் போர்டிலும் சரிபார்க்கவும்.",
                    "te": "నోటీస్ బోర్డ్‌లో కూడా చెక్ చేయండి.", "hi": "नोटिस बोर्ड पर भी ज़रूर देखें।"},
     "seat_alert": {
@@ -168,16 +182,16 @@ T: dict[str, dict[str, str]] = {
                 "hi": "🔔 क्लास अलर्ट चालू हैं।"},
     "help": {
         "en": "<b>How to use</b>\n🔎 Type what you need: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
-              "Any language is fine.\n🪑 Type your ID to find your exam seat (/myseat).\n🤖 /ask a question about the notes.\n"
+              "Any language is fine.\n🪑 Type your ID to find your exam seat (/myseat).\n📅 /myexams your coming exams.\n🤖 /ask a question about the notes.\n"
               "🆕 /latest newest files · 🔔 /alerts class alerts on/off · 🪪 /myid change your ID",
         "ta": "<b>பயன்படுத்தும் முறை</b>\n🔎 தேவையானதைத் தட்டச்சு செய்யுங்கள்: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
-              "எந்த மொழியும் பரவாயில்லை.\n🪑 தேர்வு இருக்கைக்கு உங்கள் ID-ஐ அனுப்புங்கள் (/myseat).\n🤖 /ask குறிப்புகளைப் பற்றி கேளுங்கள்.\n"
+              "எந்த மொழியும் பரவாயில்லை.\n🪑 தேர்வு இருக்கைக்கு உங்கள் ID-ஐ அனுப்புங்கள் (/myseat).\n📅 /myexams உங்கள் வரும் தேர்வுகள்.\n🤖 /ask குறிப்புகளைப் பற்றி கேளுங்கள்.\n"
               "🆕 /latest புதிய கோப்புகள் · 🔔 /alerts அறிவிப்புகள் · 🪪 /myid ID மாற்ற",
         "te": "<b>ఎలా వాడాలి</b>\n🔎 కావలసింది టైప్ చేయండి: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
-              "ఏ భాష అయినా పర్వాలేదు.\n🪑 పరీక్ష సీటు కోసం మీ ID పంపండి (/myseat).\n🤖 /ask నోట్స్ గురించి అడగండి.\n"
+              "ఏ భాష అయినా పర్వాలేదు.\n🪑 పరీక్ష సీటు కోసం మీ ID పంపండి (/myseat).\n📅 /myexams మీ రాబోయే పరీక్షలు.\n🤖 /ask నోట్స్ గురించి అడగండి.\n"
               "🆕 /latest కొత్త ఫైళ్లు · 🔔 /alerts అలర్ట్‌లు · 🪪 /myid ID మార్చండి",
         "hi": "<b>कैसे इस्तेमाल करें</b>\n🔎 जो चाहिए लिखें: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>। "
-              "कोई भी भाषा चलेगी।\n🪑 परीक्षा सीट के लिए अपना ID भेजें (/myseat)।\n🤖 /ask नोट्स के बारे में पूछें।\n"
+              "कोई भी भाषा चलेगी।\n🪑 परीक्षा सीट के लिए अपना ID भेजें (/myseat)।\n📅 /myexams आपकी आने वाली परीक्षाएँ।\n🤖 /ask नोट्स के बारे में पूछें।\n"
               "🆕 /latest नई फ़ाइलें · 🔔 /alerts अलर्ट · 🪪 /myid ID बदलें",
     },
     "expired": {"en": "That button is out of date.", "ta": "அந்த பொத்தான் பழையது.", "te": "ఆ బటన్ పాతది.", "hi": "यह बटन पुराना है।"},

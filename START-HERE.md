@@ -2,6 +2,9 @@
 
 Total time: about 20 minutes for Telegram, plus about 40 minutes for WhatsApp (Part E, optional). Everything is free.
 
+> **Your bot runs on Render now?** Then updating is: unzip over `C:\Projects\campusbot` (as below), then
+> `git add .`, `git commit -m "update"`, `git push`. Render redeploys by itself in about 2 minutes.
+>
 > **Upgrading from v3.x?** Stop the bot (Ctrl+C), then in PowerShell:
 > `Expand-Archive -Path "$HOME\Downloads\CampusBot-v3.2.zip" -DestinationPath C:\Projects -Force`
 > (extract to `C:\Projects`, NOT into `C:\Projects\campusbot`), then `python -m campusbot`. The log must say 3.2.0.
@@ -112,7 +115,7 @@ git remote add origin https://github.com/elijaharasavilli/campusbot.git
 git push -u origin main
 ```
 
-GitHub Actions runs 155 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
+GitHub Actions runs 167 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
 Wait for the green tick.
 
 ---
@@ -161,10 +164,29 @@ seat lookup, roles, alerts); with them it gets smarter.
 | Ask mode (`/ask`) | Gemini embeddings + Groq/Gemini chat | when a student asks | answers from your notes, with the source file |
 | Auto-filing uploads | Groq/Gemini chat | upload with no caption | staff just send the file; it gets a title + category |
 | Notice translation | Groq/Gemini chat | one call per `/notice` | each student reads it in Tamil/Telugu/Hindi/English |
+| Exam calendar | Groq/Gemini chat (plain line reader as backup) | once per exam timetable upload | `/myexams` and the 7 PM reminders know every exam date |
 
 Safety: every AI call has a time limit and a per-minute budget, failures never crash the bot (it falls back to
 the non-AI way), and `/aistatus` tests each model live. Seat lookups never use AI: they read the PDF directly,
 so they're instant and can't be "hallucinated".
+
+## Automatic jobs and backups
+
+The bot does three things by itself (India time). `/jobs` shows them; `/jobs run backup` runs one now.
+
+- **7 PM:** every student with an exam or a seat tomorrow gets a reminder in their language.
+- **Monday 9 AM:** each HOD, the dean and you get the weekly report.
+- **2 AM:** a backup of the whole database is sent to your private storage channel (`STORAGE_CHAT_ID`, the same
+  one WhatsApp uses), or to you if it isn't set. Files themselves are safe on Telegram anyway.
+
+To restore a backup (only if Neon ever loses your data), download the `.json.gz` from Telegram, then on your laptop:
+```
+python -m campusbot.backup restore campusbot-backup-2026-12-12-0200.json.gz
+```
+(It uses the `DATABASE_URL` in your `.env`. It refuses a database that already has files; add `--force` to replace.)
+
+If the server is asleep at 7 PM, the reminder goes out when it wakes (until 10:30 PM), which is why the
+cron-job.org ping every 10 minutes matters. Set `JOBS=off` on Render to stop all three.
 
 ## Part D: set up your college (10 min, once)
 

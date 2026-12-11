@@ -19,6 +19,8 @@ That's it. The bot now knows your department and year, so you only get alerts me
   The bot answers in the language you typed in.
 - `/myseat`: your hall, row and seat for your **next** exam, as soon as the plan is uploaded (you also get a
   message by yourself). Plans for exams that are over are never shown.
+- `/myexams`: your coming exams (and your seat for each, once the plan is out). Every evening before an exam
+  you get a reminder by yourself, at 7 PM.
 - `/ask what are the topics in CN unit 3?`: answers only from uploaded notes, with the source file.
 - `/latest`: newest files. `/alerts`: turn class alerts on or off. `/myid 24JUCS224`: change your ID.
 - Got the wrong file? Tap **❌ Wrong file?** and the staff are told.
@@ -56,6 +58,10 @@ the date in the caption (`ESE seating 30.11`): once that day is over, the bot st
 **Text notice (no file):** `/notice CIA 1 postponed to Monday 10 AM`. Write it in any language; each student
 gets it translated into their own language (Tamil, Telugu, Hindi or English), with your original underneath.
 
+**Exam timetables:** upload them with `#tt` (e.g. `ESE timetable III CSE #tt`). The bot reads every exam date
+into the exam calendar; the card tells you how many it found ("found 6 exams, first CN on Thu 3 Dec FN").
+Students see them in `/myexams` and get a reminder the evening before, together with their seat.
+
 **No time for a caption?** Just send the file. The AI reads it, gives it a title and a category, and you can
 change the category with one tap.
 
@@ -86,4 +92,6 @@ You can only change files of your own class/department, or your own uploads.
 - `/sections A B C D` · `/exams CIA 1, CIA 2, Semester`
 - `/setrole 24JUCS224 cr 3rd year CSE-B` (give a role directly) · `/removerole 24JUCS224`
 - `/broadcast message` to every user · `/stats` · `/aistatus` · `/reindex`
+- `/jobs`: the automatic jobs (7 PM exam reminders, Monday report, 2 AM backup). `/jobs run reminder` runs one now;
+  `/jobs reminder 20:00` changes the time.
 - HODs, the dean and the owner can teach short forms: `/alias cd computer design`

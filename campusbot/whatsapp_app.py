@@ -26,7 +26,20 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from .core import Brain, Button, FileInfo, Notify, PersonalNotify, Reply, SendDoc, Text, Toast, User, split_commands
+from .core import (
+    Brain,
+    Button,
+    FileInfo,
+    Notify,
+    PersonalNotify,
+    Reply,
+    RunJob,
+    SendDoc,
+    Text,
+    Toast,
+    User,
+    split_commands,
+)
 from .extract import extract
 
 log = logging.getLogger(__name__)
@@ -36,7 +49,8 @@ MEDIA_TTL = timedelta(days=25)  # WhatsApp keeps uploaded media for 30 days
 MAX_TG_DOWNLOAD = 20 * 1024 * 1024
 GREETINGS = {"hi", "hii", "hiii", "hello", "hey", "helo", "start", "menu", "/start", "/menu", "vanakkam", "namaste",
              "namaskaram", "hai"}
-COMMANDS = {"start", "help", "adminhelp", "latest", "alerts", "subscribe", "find", "myid", "myseat", "ask", "profile",
+COMMANDS = {"start", "help", "adminhelp", "latest", "alerts", "subscribe", "find", "myid", "myseat", "myexams", "ask",
+            "profile",
             "mute", "unmute"}
 NO_WA = {"reindex"}  # Telegram-only admin tools
 
@@ -305,6 +319,8 @@ class WhatsAppBot:
             return await asyncio.to_thread(b.myid, user, arg)
         if name == "myseat":
             return await asyncio.to_thread(b.myseat, user)
+        if name == "myexams":
+            return await asyncio.to_thread(b.myexams, user)
         if name == "ask":
             return await asyncio.to_thread(b.ask, user, arg)
         if name == "profile":
@@ -383,6 +399,9 @@ class WhatsAppBot:
                         link = self.brain.share_link(r.doc)
                         await self.send_text(user.id, f"⚠️ I couldn't send <b>{r.doc.title}</b> here "
                                              f"(files over 20 MB only work on Telegram)." + (f"\n{link}" if link else ""))
+                elif isinstance(r, RunJob):
+                    await self.send_text(user.id, "💾 Backups are sent from the Telegram bot: use "
+                                                  "<code>/jobs run backup</code> there.")
                 elif isinstance(r, (Notify, PersonalNotify)):
                     items = list(r.items) if isinstance(r, PersonalNotify) else [(u, r.text, r.doc) for u in r.user_ids]
                     task = asyncio.get_running_loop().create_task(self.brain.outbox.deliver(items, user.id))

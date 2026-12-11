@@ -265,7 +265,8 @@ def test_webhook_mode_end_to_end(settings, store):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     fake = FakeTelegram().start()
-    s = replace(settings, webhook_url="https://campusbot.example.com", port=port, telegram_api=fake.url)
+    s = replace(settings, webhook_url="https://campusbot.example.com", port=port, telegram_api=fake.url,
+                jobs_enabled=True)
     brain = Brain(s, store, FakeAI(embed=False))
     threading.Thread(target=run_webhook, args=(brain,), daemon=True).start()
     base = f"http://127.0.0.1:{port}"
@@ -284,6 +285,23 @@ def test_webhook_mode_end_to_end(settings, store):
     r = httpx.post(f"{base}/telegram/{secret[:16]}", json=update, headers={"X-Telegram-Bot-Api-Secret-Token": secret})
     assert r.status_code == 200
     fake.wait(lambda m: m.chat_id == 5 and "Welcome" in m.text)
+    # the owner pastes two commands in one message, as copied from a chat (with a no-break space)
+    text = "/deptcode CS CSE, AIDS\u00a0ADS, AIML AML, CYS CSE, EC ECE\n/sections A B C D"
+    owner = {"update_id": 2, "message": {"message_id": 2, "date": 0, "chat": {"id": 1, "type": "private"},
+             "from": {"id": 1, "is_bot": False, "first_name": "E"}, "text": text,
+             "entities": [{"type": "bot_command", "offset": 0, "length": 9},
+                          {"type": "bot_command", "offset": text.index("/sections"), "length": 9}]}}
+    httpx.post(f"{base}/telegram/{secret[:16]}", json=owner, headers={"X-Telegram-Bot-Api-Secret-Token": secret})
+    fake.wait(lambda m: m.chat_id == 1 and "Department codes saved" in m.text and "EC</b> → <b>ECE" in m.text)
+    fake.wait(lambda m: m.chat_id == 1 and "A B C D" in m.text.replace(",", ""))
+    assert brain.store.get_setting("dept_codes")["AIDS"] == "ADS"
+    # start-up work runs in cloud mode too: the command menu is set (and the scheduler is started)
+    import time as _t
+    for _ in range(100):
+        if fake.commands:
+            break
+        _t.sleep(0.05)
+    assert fake.commands and "myexams" in str(fake.commands[0])
     assert httpx.get(base + "/health").json()["ok"] is True
     assert not fake.errors
     fake.stop()

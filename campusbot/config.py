@@ -111,6 +111,7 @@ class Settings:
     branches: list[str] = field(default_factory=lambda: list(DEFAULT_BRANCHES))
     ai: AIConfig = field(default_factory=AIConfig)
     whatsapp: WhatsAppConfig = field(default_factory=lambda: WhatsAppConfig())
+    jobs_enabled: bool = True  # evening exam reminders, Monday report, nightly backup (JOBS=off to stop them)
 
     def category(self, key: str | None) -> Category:
         for c in self.categories:
@@ -135,6 +136,7 @@ def load(env_file: str | None = ".env") -> Settings:
         port=int(os.environ.get("PORT", "8080") or 8080),
         rate_per_min=int(os.environ.get("RATE_PER_MIN", "30") or 30),
         branches=[b.upper() for b in _list("BRANCHES", DEFAULT_BRANCHES)],
+        jobs_enabled=os.environ.get("JOBS", "on").strip().lower() not in ("off", "0", "false", "no"),
         whatsapp=WhatsAppConfig(
             token=os.environ.get("WHATSAPP_TOKEN", "").strip(),
             phone_number_id=os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "").strip(),

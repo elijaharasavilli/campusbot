@@ -174,6 +174,15 @@ chunks = Table(  # passages of each file's text, for Ask mode
     Column("vec", LargeBinary, nullable=False),
 )
 
+exams = Table(  # exam calendar read from uploaded timetables (one row per exam)
+    "exams", meta,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("doc_id", Integer, nullable=False, index=True),
+    Column("day", String(10), nullable=False, index=True),  # YYYY-MM-DD
+    Column("session", String(4), nullable=False, default=""),  # FN / AN / ""
+    Column("subject", String(200), nullable=False, default=""),
+)
+
 LEARN_AFTER = 3  # different students must pick the same file before the bot learns it
 
 
@@ -637,6 +646,103 @@ class Store:
         with self.engine.connect() as c:
             return c.execute(select(func.count()).select_from(searches)
                              .where(searches.c.query == query[:200].lower(), searches.c.results == 0)).scalar_one()
+
+    # ------------------------------------------------------------------ exam calendar
+    def set_exams(self, doc_id: int, events: list[tuple[str, str, str]]) -> None:
+        """Replace the exams read from one file: [(YYYY-MM-DD, FN/AN/'', subject)]."""
+        with self.engine.begin() as c:
+            c.execute(delete(exams).where(exams.c.doc_id == doc_id))
+            if events:
+                c.execute(insert(exams), [{"doc_id": doc_id, "day": d, "session": s[:4], "subject": sub[:200]}
+                                          for d, s, sub in events])
+
+    def exams_between(self, start: str, end: str) -> list[tuple[Doc, str, str, str]]:
+        """(file, day, session, subject) for live files' exams with start <= day <= end, soonest first."""
+        live = {d.id: d for d in self.all_docs()}
+        with self.engine.connect() as c:
+            q = (select(exams.c.doc_id, exams.c.day, exams.c.session, exams.c.subject)
+                 .where(exams.c.day >= start, exams.c.day <= end).order_by(exams.c.day, exams.c.session, exams.c.id))
+            rows = c.execute(q).all()
+        return [(live[r[0]], r[1], r[2], r[3]) for r in rows if r[0] in live]
+
+    # ------------------------------------------------------------------ weekly numbers + backup
+    def missing_since(self, since: datetime, user_ids: set[int] | None = None, limit: int = 5) -> list[tuple[str, int]]:
+        with self.engine.connect() as c:
+            q = select(searches.c.query, searches.c.user_id).where(searches.c.results == 0, searches.c.at >= since)
+            rows = c.execute(q).all()
+        from collections import Counter
+
+        n = Counter(r[0] for r in rows if user_ids is None or r[1] in user_ids)
+        return n.most_common(limit)
+
+    def joined_since(self) -> dict[int, datetime]:
+        """user id -> when they joined (for 'new this week')."""
+        with self.engine.connect() as c:
+            return {r[0]: r[1] for r in c.execute(select(users.c.user_id, users.c.joined_at))}
+
+    def backup(self) -> bytes:
+        """Every table as gzipped JSON (for the nightly backup). Small: files stay on Telegram."""
+        import base64
+        import gzip
+        import json
+
+        out: dict = {"format": "campusbot-backup", "version": 1, "made_at": _now().isoformat(), "tables": {}}
+        with self.engine.connect() as c:
+            for table in meta.sorted_tables:
+                rows = []
+                for r in c.execute(select(table)).mappings():
+                    row = {}
+                    for k, v in r.items():
+                        if isinstance(v, datetime):
+                            v = {"$dt": v.isoformat()}
+                        elif isinstance(v, (bytes, memoryview)):
+                            v = {"$b64": base64.b64encode(bytes(v)).decode()}
+                        row[k] = v
+                    rows.append(row)
+                out["tables"][table.name] = rows
+        return gzip.compress(json.dumps(out, ensure_ascii=False).encode())
+
+    def restore(self, data: bytes, force: bool = False) -> dict[str, int]:
+        """Load a backup into this database. Refuses a database that already has files unless force=True."""
+        import base64
+        import gzip
+        import json
+
+        dump = json.loads(gzip.decompress(data))
+        if dump.get("format") != "campusbot-backup":
+            raise ValueError("not a CampusBot backup file")
+        with self.engine.connect() as c:
+            has = c.execute(select(func.count()).select_from(docs)).scalar_one()
+        if has and not force:
+            raise ValueError(f"this database already has {has} file(s); use --force to replace everything")
+        counts = {}
+        with self.engine.begin() as c:
+            for table in reversed(meta.sorted_tables):
+                c.execute(delete(table))
+            for table in meta.sorted_tables:
+                rows = []
+                for r in dump["tables"].get(table.name, []):
+                    row = {}
+                    for k, v in r.items():
+                        if k not in table.c:
+                            continue
+                        if isinstance(v, dict) and "$dt" in v:
+                            v = datetime.fromisoformat(v["$dt"])
+                        elif isinstance(v, dict) and "$b64" in v:
+                            v = base64.b64decode(v["$b64"])
+                        row[k] = v
+                    rows.append(row)
+                if rows:
+                    c.execute(insert(table), rows)
+                counts[table.name] = len(rows)
+            if self.engine.dialect.name == "postgresql":  # keep auto-numbering after the restored ids
+                for table in meta.sorted_tables:
+                    pk = [col for col in table.primary_key.columns]
+                    if len(pk) == 1 and isinstance(pk[0].type, Integer) and pk[0].autoincrement is True:
+                        c.execute(text(f"SELECT setval(pg_get_serial_sequence('{table.name}', '{pk[0].name}'), "
+                                       f"COALESCE((SELECT MAX({pk[0].name}) FROM {table.name}), 0) + 1, false)"))
+        self.invalidate()
+        return counts
 
     def missing_searches(self, limit: int = 10) -> list[tuple[str, int]]:
         """Most common searches that found nothing: what students want but can't find."""
