@@ -248,7 +248,7 @@ def test_popular_counts_people_not_taps(settings, store):
     r = b.text(STUDENT, POPULAR)[0]
     assert "Popular this week" in r.text and datas(r) == ["d:2", "d:1"]
     assert labels(r)[0].startswith("🔥3") and labels(r)[1].startswith("🔥1")
-    assert [POPULAR, "🔔 Alerts"] in b.keyboard()
+    assert [POPULAR, "⭐ My files"] in b.keyboard()
     assert "Nothing popular" in Brain(settings, store.__class__("sqlite://"), FakeAI(embed=False)).popular(STUDENT)[0].text
 
 

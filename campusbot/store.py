@@ -203,6 +203,25 @@ summaries = Table(  # AI "key points" of a file, made once per language and reus
     Column("at", DateTime(timezone=True), nullable=False, default=_now),
 )
 
+saved = Table(  # ⭐ files a student saved for later (⭐ My files)
+    "saved", meta,
+    Column("user_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("doc_id", Integer, primary_key=True, autoincrement=False),
+    Column("at", DateTime(timezone=True), nullable=False, default=_now),
+)
+
+requests = Table(  # 📩 a student asked for a file that isn't uploaded yet
+    "requests", meta,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", BigInteger, nullable=False, index=True),
+    Column("query", String(200), nullable=False),
+    Column("branch", String(16), nullable=False, default=""),
+    Column("year", Integer, nullable=False, default=0),
+    Column("section", String(4), nullable=False, default=""),
+    Column("at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("doc_id", Integer, nullable=True),  # the file that answered it (None = still open)
+)
+
 bus_pages = Table(  # each bus-sheet photo an admin posted, as read by AI (waits ~40 s for the rest of the album)
     "bus_pages", meta,
     Column("doc_id", Integer, primary_key=True, autoincrement=False),
@@ -745,6 +764,65 @@ class Store:
         with self.engine.begin() as c:
             c.execute(delete(summaries).where(summaries.c.doc_id == doc_id, summaries.c.lang == lang))
             c.execute(insert(summaries).values(doc_id=doc_id, lang=lang, text=text_, at=_now()))
+
+    # ------------------------------------------------------------------ ⭐ saved files
+    def toggle_save(self, user_id: int, doc_id: int) -> bool:
+        """True = now saved, False = removed."""
+        with self.engine.begin() as c:
+            hit = c.execute(delete(saved).where(saved.c.user_id == user_id, saved.c.doc_id == doc_id)).rowcount
+            if hit:
+                return False
+            c.execute(insert(saved).values(user_id=user_id, doc_id=doc_id, at=_now()))
+            return True
+
+    def is_saved(self, user_id: int, doc_id: int) -> bool:
+        with self.engine.connect() as c:
+            return c.execute(select(saved.c.doc_id).where(saved.c.user_id == user_id,
+                                                          saved.c.doc_id == doc_id)).first() is not None
+
+    def saved_docs(self, user_id: int) -> list[Doc]:
+        """Newest version of each saved file (old versions follow their 'replaced by' link), newest saves first."""
+        with self.engine.connect() as c:
+            ids = [r[0] for r in c.execute(select(saved.c.doc_id).where(saved.c.user_id == user_id)
+                                           .order_by(desc(saved.c.at)))]
+        out, seen = [], set()
+        for i in ids:
+            d = self.latest_version(i)
+            if d and d.id not in seen:
+                seen.add(d.id)
+                out.append(d)
+        return out
+
+    # ------------------------------------------------------------------ 📩 file requests
+    def add_request(self, user_id: int, query: str, branch: str, year: int, section: str) -> bool:
+        """False if this student already asked for the same thing in the last 7 days (and it's still open)."""
+        q = query[:200].lower()
+        since = _now() - timedelta(days=7)
+        with self.engine.begin() as c:
+            if c.execute(select(requests.c.id).where(requests.c.user_id == user_id, requests.c.query == q,
+                                                     requests.c.doc_id.is_(None), requests.c.at >= since)).first():
+                return False
+            c.execute(insert(requests).values(user_id=user_id, query=q, branch=branch or "", year=year or 0,
+                                              section=section or "", at=_now()))
+            return True
+
+    def open_requests(self, days: int = 60) -> list[dict]:
+        since = _now() - timedelta(days=days)
+        with self.engine.connect() as c:
+            return [dict(r) for r in c.execute(select(requests).where(requests.c.doc_id.is_(None),
+                                                                      requests.c.at >= since)
+                                               .order_by(requests.c.at)).mappings()]
+
+    def close_requests(self, ids: list[int], doc_id: int) -> None:
+        if ids:
+            with self.engine.begin() as c:
+                c.execute(update(requests).where(requests.c.id.in_(ids)).values(doc_id=doc_id))
+
+    def doc_exams(self, doc_id: int) -> list[tuple[str, str, str]]:
+        """(day, session, subject) read from one timetable, soonest first."""
+        with self.engine.connect() as c:
+            return [(r[0], r[1], r[2]) for r in c.execute(select(exams.c.day, exams.c.session, exams.c.subject)
+                                                          .where(exams.c.doc_id == doc_id).order_by(exams.c.day))]
 
     # ------------------------------------------------------------------ search log & stats
     def log_search(self, user_id: int, query: str, results: int) -> None:

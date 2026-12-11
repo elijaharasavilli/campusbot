@@ -34,6 +34,16 @@ That's it. The bot now knows your department and year, so you only get alerts me
   🪪 My ID → **🌐 Language** (or `/lang`): Auto, English, Tenglish, Tanglish or Hinglish.
 - 🎤 **Voice notes:** just send a voice note, like "IR ante enti?" or "CN question bank venum". The bot shows what it
   heard, then answers the question or sends the file.
+- ❓ **Just type your question:** `IR ante enti`, `what is TCP` or `dbms normalization enti?` gets an answer from the
+  notes (no /ask needed). Short searches like `cn qb kavali` still send the file.
+- 🪑📅 **Your own info, any time:** type `my seat` / `seat ekkada` for your hall, row and seat, or `timetable` /
+  `exams eppudu` for your own exam dates (📄 *Show the files* is under it if you want the PDF). When a seating plan
+  or timetable is uploaded, you get yours automatically, like the bus.
+- 🔁 **Repeated questions:** `cn repeated questions` (or `/repeated cn`, or 🔁 under any previous paper) lists the
+  questions that came in 2+ papers, with the years.
+- ⭐ **Save files:** tap ⭐ Save under a file; find them in **⭐ My files**.
+- 📩 **Not uploaded yet?** Tap **📩 Request this file**: your CR/teacher is told, and the file comes to you
+  automatically when it's uploaded.
 - 💬 **Follow-ups:** right after an answer, type `inka vivaramga cheppu`, `example?` or `explain more` (or tap
   💬 under the answer) and it continues the same topic.
 - **🔥 Popular** (menu or `/popular`): the files most students opened this week.

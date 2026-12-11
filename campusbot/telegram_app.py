@@ -51,7 +51,7 @@ TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md")
 ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "setcat", "broadcast",
                   "addadmin", "removeadmin", "admins", "alias", "unalias", "aliases", "forget", "aistatus",
                   "studentview", "invite", "setrole", "removerole", "team", "notice", "deptcode", "exams", "sections",
-                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs", "nobus", "trash", "autohide"]
+                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs", "nobus", "trash", "autohide", "requests"]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -306,6 +306,12 @@ class TelegramBot:
             except TelegramError:
                 pass
 
+    async def notify_bot(self, bot, n) -> None:
+        if "tg" not in self.brain.outbox.senders:
+            self.brain.outbox.register("tg", self.sender(bot))
+        items = list(n.items) if isinstance(n, PersonalNotify) else [(uid, n.text, n.doc) for uid in n.user_ids]
+        await self.brain.outbox.deliver(items, None)
+
     async def notify(self, context: ContextTypes.DEFAULT_TYPE, n, report_to: int | None) -> None:
         if "tg" not in self.brain.outbox.senders:
             self.brain.outbox.register("tg", self.sender(context.bot))
@@ -475,6 +481,14 @@ class TelegramBot:
                 pass
         await self.render(update, context, await asyncio.to_thread(self.brain.ask, user_of(update), q))
 
+    async def on_myfiles(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.my_files, user_of(update)))
+
+    async def on_repeated(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        subject = " ".join(context.args or [])
+        await self.render(update, context,
+                          await asyncio.to_thread(self.brain.repeated_questions, user_of(update), subject))
+
     async def on_lang(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self.render(update, context, await asyncio.to_thread(self.brain.language_menu, user_of(update)))
 
@@ -574,6 +588,8 @@ class TelegramBot:
         while True:
             try:
                 await self.send_bus(app.bot)  # a bus sheet album that finished arriving goes out now
+                for n in await asyncio.to_thread(self.brain.due_sends):  # seating plans / timetables, each their own
+                    await self.notify_bot(app.bot, n)
                 for job in await asyncio.to_thread(jobs.due, self.brain.store):
                     await asyncio.to_thread(jobs.mark_done, self.brain.store, job)  # first, so it never repeats
                     log.info("running scheduled job %s", job.name)
@@ -623,6 +639,7 @@ class TelegramBot:
                 BotCommand("mybus", "My bus today"), BotCommand("ask", "Ask a question about the notes"),
                 BotCommand("popular", "Popular files this week"),
                 BotCommand("lang", "Reply language: Tenglish, Tanglish, Hinglish, English"),
+                BotCommand("myfiles", "My saved files"), BotCommand("repeated", "Repeated questions: /repeated cn"),
                 BotCommand("alerts", "Class alerts on/off"), BotCommand("myid", "My ID number"),
                 BotCommand("find", "Search: /find cn qb"), BotCommand("help", "How to use")]
         try:
@@ -663,6 +680,8 @@ class TelegramBot:
         app.add_handler(CommandHandler("ask", self.on_ask))
         app.add_handler(CommandHandler("popular", self.on_popular))
         app.add_handler(CommandHandler(["lang", "language"], self.on_lang))
+        app.add_handler(CommandHandler(["myfiles", "saved"], self.on_myfiles))
+        app.add_handler(CommandHandler("repeated", self.on_repeated))
         app.add_handler(MessageHandler(filters.VOICE & filters.ChatType.PRIVATE, self.on_voice))
         app.add_handler(CommandHandler("reindex", self.on_reindex))
         app.add_handler(CommandHandler(ADMIN_COMMANDS, self.on_admin_command))

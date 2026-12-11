@@ -62,18 +62,29 @@ def detect(text: str) -> str | None:
 
 
 def ai_language(lang: str) -> str:
-    """How to tell the AI which language to write in."""
+    """How to tell the AI which language to write in. Mixed = the way students chat every day: technical terms in
+    English, everything around them in Telugu / Tamil / Hindi words, all in English letters."""
+    style = ("written ONLY in English letters, exactly the way college students chat every day: keep technical terms "
+             "and subject words in English, and write all the other words (the connecting words, verbs, explanations) "
+             "in {lang}. Every sentence and every bullet must read like a daily chat, never a plain English sentence. "
+             "Never use {script} script. Example: '{example}'")
     return {
         "ta": "Tamil", "te": "Telugu", "hi": "Hindi",
-        "tel": ("Tenglish: Telugu mixed with English, written ONLY in English letters, the way students chat "
-                "(for example 'IR ante documents nundi correct information ni vethiki ivvadam'). Keep technical terms "
-                "in English. Never use Telugu script"),
-        "tal": ("Tanglish: Tamil mixed with English, written ONLY in English letters, the way students chat "
-                "(for example 'IR na documents la irundhu correct information ah kandupidikiradhu'). Keep technical "
-                "terms in English. Never use Tamil script"),
-        "hil": ("Hinglish: Hindi mixed with English, written ONLY in English letters, the way students chat "
-                "(for example 'IR matlab documents mein se sahi information dhundna'). Keep technical terms in "
-                "English. Never use Devanagari script"),
+        "tel": "Tenglish (Telugu mixed with English), " + style.format(
+            lang="Telugu", script="Telugu",
+            example="IR ante information retrieval. Pedda document collections lo nundi manaki kavalsina information "
+                    "ni vethiki istundi. Data retrieval lo exact match untundi, kani IR lo relevance batti ranking "
+                    "chestaru."),
+        "tal": "Tanglish (Tamil mixed with English), " + style.format(
+            lang="Tamil", script="Tamil",
+            example="IR na information retrieval. Periya document collections la irundhu namakku venumna information "
+                    "ah thedi kudukum. Data retrieval la exact match irukkum, aana IR la relevance vechu ranking "
+                    "pannuvanga."),
+        "hil": "Hinglish (Hindi mixed with English), " + style.format(
+            lang="Hindi", script="Devanagari",
+            example="IR matlab information retrieval. Bade document collections mein se jo information chahiye woh "
+                    "dhundh ke deta hai. Data retrieval mein exact match hota hai, lekin IR mein relevance ke hisaab "
+                    "se ranking hoti hai."),
     }.get(lang, "English")
 
 
@@ -215,6 +226,9 @@ T: dict[str, dict[str, str]] = {
     "seat_check": {"en": "Always double-check with the notice board.", "ta": "நோட்டீஸ் போர்டிலும் சரிபார்க்கவும்.",
                    "te": "నోటీస్ బోర్డ్‌లో కూడా చెక్ చేయండి.", "hi": "नोटिस बोर्ड पर भी ज़रूर देखें।"},
     "seat_alert": {
+        "tel": "🪑 <b>Mee seat</b> ({title})\n<b>{where}</b>\nID: {roll}",
+        "tal": "🪑 <b>Unga seat</b> ({title})\n<b>{where}</b>\nID: {roll}",
+        "hil": "🪑 <b>Aapki seat</b> ({title})\n<b>{where}</b>\nID: {roll}",
         "en": "🪑 <b>Your seat</b> ({title})\n<b>{where}</b>\nID: {roll}",
         "ta": "🪑 <b>உங்கள் இருக்கை</b> ({title})\n<b>{where}</b>\nID: {roll}",
         "te": "🪑 <b>మీ సీటు</b> ({title})\n<b>{where}</b>\nID: {roll}",
@@ -356,6 +370,26 @@ T.update({
     "btn_more": {"en": "💬 Explain more", "tel": "💬 Inka vivaramga cheppu", "tal": "💬 Innum vilakkama sollu", "hil": "💬 Aur detail mein batao"},
     "lang_head": {"en": "🌐 <b>Reply language</b> (now: {now})\nPick how the bot should reply. <b>Auto</b> follows how you type.", "tel": "🌐 <b>Reply language</b> (ippudu: {now})\nBot ela reply ivvalo select cheyandi. <b>Auto</b> = meeru type chesinattu.", "tal": "🌐 <b>Reply language</b> (ippo: {now})\nBot epdi reply pannanum nu select pannunga. <b>Auto</b> = neenga type pannra maadhiri.", "hil": "🌐 <b>Reply language</b> (abhi: {now})\nBot kaise reply kare, select karo. <b>Auto</b> = jaise aap type karte ho."},
     "lang_saved": {"en": "✅ Replies will now come in <b>{name}</b>.", "tel": "✅ Ikanunchi replies <b>{name}</b> lo vastayi.", "tal": "✅ Ini replies <b>{name}</b> la varum.", "hil": "✅ Ab replies <b>{name}</b> mein aayenge."},
+})
+
+
+# ---- v3.7: saved files, repeated questions, requests, personal timetable
+T.update({
+    "btn_save": {"en": "⭐ Save", "tel": "⭐ Save", "tal": "⭐ Save", "hil": "⭐ Save"},
+    "saved_on": {"en": "⭐ Saved to My files", "tel": "⭐ My files lo save ayindi", "tal": "⭐ My files la save aagiduchu", "hil": "⭐ My files mein save ho gaya"},
+    "saved_off": {"en": "Removed from My files", "tel": "My files nundi teesesanu", "tal": "My files la irundhu eduthuten", "hil": "My files se hata diya"},
+    "myfiles_head": {"en": "⭐ <b>My files</b> (tap to open)", "tel": "⭐ <b>My files</b> (open cheyadaniki tap cheyandi)", "tal": "⭐ <b>My files</b> (open panna tap pannunga)", "hil": "⭐ <b>My files</b> (kholne ke liye tap karo)"},
+    "myfiles_none": {"en": "⭐ No saved files yet. Open any file and tap ⭐ Save.", "tel": "⭐ Inka emi save cheyaledu. Edaina file open chesi ⭐ Save tap cheyandi.", "tal": "⭐ Innum edhuvum save pannala. Edhavadhu file ah open panni ⭐ Save tap pannunga.", "hil": "⭐ Abhi kuch save nahi kiya. Koi bhi file kholo aur ⭐ Save tap karo."},
+    "btn_repeated": {"en": "🔁 Repeated questions", "tel": "🔁 Repeated questions", "tal": "🔁 Repeated questions", "hil": "🔁 Repeated questions"},
+    "rep_head": {"en": "🔁 <b>Repeated questions: {subject}</b>\nFrom {n} previous papers, most repeated first:", "tel": "🔁 <b>Repeated questions: {subject}</b>\n{n} previous papers nundi, ekkuva sarlu vachinavi mundu:", "tal": "🔁 <b>Repeated questions: {subject}</b>\n{n} previous papers la irundhu, adhigama vandhadhu modhalla:", "hil": "🔁 <b>Repeated questions: {subject}</b>\n{n} previous papers se, sabse zyada aane wale pehle:"},
+    "rep_none": {"en": "🔁 No question came twice in the {n} paper(s) I have for {subject}.", "tel": "🔁 {subject} ki unna {n} paper(s) lo ye question rendu sarlu raaledu.", "tal": "🔁 {subject} ku irukura {n} paper(s) la endha question um rendu thadava varala.", "hil": "🔁 {subject} ke {n} paper(s) mein koi question do baar nahi aaya."},
+    "rep_few": {"en": "🔁 I need at least 2 previous papers for <b>{subject}</b> (I have {n}). Ask your CR to upload more!", "tel": "🔁 <b>{subject}</b> ki kanisam 2 previous papers kavali (naa daggara {n} unnayi). Mee CR ni upload cheyyamani adagandi!", "tal": "🔁 <b>{subject}</b> ku kuraindhadhu 2 previous papers venum (ennanda {n} iruku). Unga CR kitta upload panna sollunga!", "hil": "🔁 <b>{subject}</b> ke kam se kam 2 previous papers chahiye (mere paas {n} hai). Apne CR se upload karwao!"},
+    "btn_request": {"en": "📩 Request this file", "tel": "📩 Ee file request cheyyi", "tal": "📩 Indha file request pannu", "hil": "📩 Yeh file request karo"},
+    "req_done": {"en": "📩 Requested! {who} will be told, and you'll get the file here as soon as it's uploaded.", "tel": "📩 Request pampanu! {who} ki teliyajestanu, upload avvagane file ikkade vastundi.", "tal": "📩 Request anupiten! {who} ku solren, upload aana udane file inga varum.", "hil": "📩 Request bhej diya! {who} ko bataya, upload hote hi file yahin aa jayegi."},
+    "req_again": {"en": "📩 You already asked for this. You'll get it here as soon as it's uploaded.", "tel": "📩 Meeru idi already adigaru. Upload avvagane ikkade vastundi.", "tal": "📩 Neenga idha already kettinga. Upload aana udane inga varum.", "hil": "📩 Aap yeh pehle hi maang chuke ho. Upload hote hi yahin aa jayegi."},
+    "req_found": {"en": "📬 The file you asked for (“{q}”) is here!", "tel": "📬 Meeru adigina file (“{q}”) vachindi!", "tal": "📬 Neenga ketta file (“{q}”) vandhiduchu!", "hil": "📬 Aapki maangi hui file (“{q}”) aa gayi!"},
+    "tt_alert": {"en": "📅 <b>{title}</b>\nYour exams:\n{lines}\n\nAny time: /myexams", "tel": "📅 <b>{title}</b>\nMee exams:\n{lines}\n\nEppudaina: /myexams", "tal": "📅 <b>{title}</b>\nUnga exams:\n{lines}\n\nEppo venaalum: /myexams", "hil": "📅 <b>{title}</b>\nAapke exams:\n{lines}\n\nKabhi bhi: /myexams"},
+    "btn_files": {"en": "📄 Show the files", "tel": "📄 Files chupinchu", "tal": "📄 Files kaattu", "hil": "📄 Files dikhao"},
 })
 
 

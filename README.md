@@ -11,7 +11,7 @@ their own exam room, without asking anyone in a group.
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0b0b0c?logo=python&logoColor=C6F432)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-C6F432?labelColor=0b0b0c&logo=telegram)
 ![WhatsApp](https://img.shields.io/badge/WhatsApp-Cloud%20API-C6F432?labelColor=0b0b0c&logo=whatsapp)
-![Tests](https://img.shields.io/badge/tests-212%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-222%20passing-C6F432?labelColor=0b0b0c)
 ![Search](https://img.shields.io/badge/search%20benchmark-29%2F30%20without%20AI-C6F432?labelColor=0b0b0c)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-C6F432?labelColor=0b0b0c)
 
@@ -67,6 +67,13 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
   never in native script. A 🌐 language setting fixes it per student.
 - 🎤 **Voice questions:** a voice note is written down by Gemini (in English letters), then answered from the notes
   or turned into a file search. Works on Telegram and WhatsApp.
+- 🪑📅 **Personal, like the bus:** a seating plan or exam timetable goes to every student as *their own* seat /
+  exam dates a minute after upload (⏸ Hold, `#nosend`); typing `my seat` or `timetable` later gives the same again.
+- 🔁 **Repeated questions:** questions cut out of every previous paper of a subject (numbering, marks and
+  "explain/define…" rules) and grouped by fuzzy matching (rapidfuzz ≥ 85): "3× · 2022, 2023, 2024". No AI.
+- ⭐ **My files** and 📩 **file requests** (the right CR/teacher/HOD is told; the file is sent to the student
+  automatically when a matching upload arrives).
+- ❓ **Typed questions** (`IR ante enti`) go to Ask mode automatically; short searches stay searches.
 - 💬 **Follow-ups:** "inka vivaramga cheppu" / "explain more" right after an answer continues the same topic (the
   earlier question and answer go to the model, still answering only from the files).
 - 🔥 **Popular this week:** most opened files, counted by different students (one student tapping 10 times = 1).
@@ -201,7 +208,7 @@ python -m campusbot
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                    # 212 tests on SQLite
+pytest                                    # 222 tests on SQLite
 CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
 ```
 

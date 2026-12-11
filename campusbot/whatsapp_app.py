@@ -50,7 +50,7 @@ MAX_TG_DOWNLOAD = 20 * 1024 * 1024
 GREETINGS = {"hi", "hii", "hiii", "hello", "hey", "helo", "start", "menu", "/start", "/menu", "vanakkam", "namaste",
              "namaskaram", "hai"}
 COMMANDS = {"start", "help", "adminhelp", "latest", "alerts", "subscribe", "find", "myid", "myseat", "myexams", "mybus", "bus", "ask",
-            "profile", "popular", "lang", "language",
+            "profile", "popular", "lang", "language", "myfiles", "saved", "repeated",
             "mute", "unmute"}
 NO_WA = {"reindex"}  # Telegram-only admin tools
 
@@ -147,10 +147,10 @@ class WhatsAppBot:
 
     async def send_menu(self, uid: int, text: str, keyboard: list[list[str]]) -> None:
         """WhatsApp has no fixed keyboard: show the menu as a list (Latest, Popular, Alerts, My ID, Help + categories)."""
-        from .core import ALERTS, HELP, LATEST, MYBUS, POPULAR, PROFILE
+        from .core import ALERTS, HELP, LATEST, MYBUS, MYFILES, POPULAR, PROFILE
 
         labels = [x for row in keyboard for x in row]
-        fixed = [x for x in (LATEST, POPULAR, ALERTS, PROFILE, HELP) if x in labels]
+        fixed = [x for x in (LATEST, POPULAR, MYFILES, ALERTS, PROFILE, HELP) if x in labels]
         cats = [x for x in labels if x not in fixed and x != MYBUS]  # "bus" is typed on WhatsApp
         choices = [Button(x, "kb:" + x) for x in (fixed + cats)[:10]]
         body = _chunks(html_to_wa(text), 1000)
@@ -338,6 +338,10 @@ class WhatsAppBot:
             return await asyncio.to_thread(b.popular, user)
         if name in ("lang", "language"):
             return await asyncio.to_thread(b.language_menu, user)
+        if name in ("myfiles", "saved"):
+            return await asyncio.to_thread(b.my_files, user)
+        if name == "repeated":
+            return await asyncio.to_thread(b.repeated_questions, user, arg)
         if name in ("mute", "unmute"):
             return await asyncio.to_thread(b.mute, user, name == "mute")
         if name in NO_WA:

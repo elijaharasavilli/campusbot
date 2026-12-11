@@ -31,7 +31,7 @@ from .roles import (
     in_audience,
     needs_scope,
 )
-from .search import normalize, parse_caption, profile_fit
+from .search import Searcher, normalize, parse_caption, profile_fit
 from .store import Doc, Profile, Store
 
 # --------------------------------------------------------------------------- reply types
@@ -133,6 +133,17 @@ HELP = "ℹ️ Help"
 PROFILE = "🪪 My ID"
 MYBUS = "🚌 My bus"
 POPULAR = "🔥 Popular"
+MYFILES = "⭐ My files"
+AUTO_SEND_SECONDS = 60  # a seating plan / timetable goes to each student this long after upload (⏸ Hold to stop)
+SEAT_WORDS = {"seat", "seats", "seating", "myseat", "sitting", "hall", "bench", "room"}
+EXAM_WORDS = {"timetable", "timetables", "exams", "exam", "schedule", "tt", "myexams", "dates", "time", "table"}
+PERSONAL_FILLER = {"my", "me", "na", "naa", "naaku", "mee", "en", "enoda", "ennoda", "mera", "meri", "mere", "ekkada",
+                   "enga", "kahan", "where", "is", "eppudu", "eppo", "kab", "when", "kavali", "venum", "chahiye",
+                   "what", "enti", "enna", "kya", "hai", "number", "no", "details", "info", "plan", "date", "and",
+                   "the", "of", "show", "send", "pls", "please", "bro", "for", "cheppu", "sollu", "batao", "list"}
+TYPED_QUESTION_WORDS = {"what", "why", "how", "explain", "define", "definition", "difference", "meaning",
+                        "ante", "enti", "emiti", "ela", "enduku", "enna", "epdi", "eppadi", "yen", "kya", "kaise", "kyu",
+                        "kyun", "matlab", "samjhao"}
 FOLLOW_WORDS = {  # "explain more" after an answer: continue the same topic
     "more", "explain", "elaborate", "example", "examples", "detail", "details", "detailed", "simple", "simpler",
     "simply", "again", "clearly", "inka", "inkaa", "vivaramga", "detailga", "malli", "innum", "vilakkam",
@@ -212,6 +223,7 @@ class Brain:
         self._upload_seq = 0
         # last answer per user: (question, file id, answer, when) for 💬 Explain more and the 🌐 language buttons
         self.last_ask: dict[int, tuple[str, int | None, str, float]] = {}
+        self.pending_sends: dict[int, tuple[float, int, str]] = {}  # doc id -> (when, uploader, "seats"/"tt")
         self.bus_lock = threading.Lock()  # album photos arrive in parallel
         self.student_view: set[int] = set()  # admins currently testing as a student
         self._lock = threading.Lock()
@@ -281,8 +293,9 @@ class Brain:
         labels = [c.label for c in self.s.categories if c.key != "bus"]
         rows = [labels[i:i + 2] for i in range(0, len(labels), 2)]
         rows.append([MYBUS, LATEST])
-        rows.append([POPULAR, ALERTS])
-        rows.append([PROFILE, HELP])
+        rows.append([POPULAR, MYFILES])
+        rows.append([ALERTS, PROFILE])
+        rows.append([HELP])
         return rows
 
     def caption(self, d: Doc) -> str:
@@ -303,6 +316,10 @@ class Brain:
         lang = self.lang(user)
         if d.body and len(d.body) >= 200 and self.asker.ready:
             rows.append([Button(t("btn_askfile", lang), f"aq:{d.id}"), Button(t("btn_kp", lang), f"kp:{d.id}")])
+        extra = [Button(t("btn_save", lang), f"sv:{d.id}")]
+        if d.category == "pyq":
+            extra.append(Button(t("btn_repeated", lang), f"rq:{d.id}"))
+        rows.append(extra)
         r = self.role(user.id)
         if r and can_manage(r, d.audience, d.uploaded_by, user.id):
             rows.append([Button("✏️ Rename", f"a:ren:{d.id}"), Button("🗂 Category", f"a:pick:{d.id}"),
@@ -609,6 +626,9 @@ class Brain:
             "🗂 <b>Files:</b> open any file and use ✏️ 🗂 🗑 under it · /recent · /trash (undo deletes, 30 days) · "
             "/rename 12 New title · /setcat 12 qb · /delete 12 · /restore 12",
             "♻️ Uploading a file that's already saved asks before making a copy.",
+            "📣 Seating plans and exam timetables go to every student as <b>their own</b> seat / exam dates a minute "
+            "after upload (⏸ Hold to stop; <code>#nosend</code> in the caption to skip).",
+            "📩 /requests: files students asked for. Upload one and they get it automatically.",
             "🕳 /missing: what students searched for and didn't find",
         ]
         if r.name in ("owner", "dean", "hod"):
@@ -646,6 +666,8 @@ class Brain:
                 return self.ask(user, text, doc_id)
         if text == POPULAR:
             return self.popular(user)
+        if text == MYFILES:
+            return self.my_files(user)
         if text == MYBUS or bus.norm(text) in bus.BUS_WORDS or text.strip().lower() in bus.BUS_WORDS:
             self.pending_bus.pop(user.id, None)
             return self.mybus(user)
@@ -669,7 +691,48 @@ class Brain:
             return self.myid(user)
         if looks_like_id(text) and not self.store.profile(user.id).student_id and not self.is_admin(user.id):
             return self.set_student_id(user, text)  # first time: this is the student's own ID
+        words = re.findall(r"[a-z]+", text.lower())
+        if {"repeated", "repeat", "repeating"} & set(words):  # "cn repeated questions"
+            subject = " ".join(w for w in words if w not in {"repeated", "repeat", "repeating", "questions", "question",
+                                                             "qs", "imp", "important", "most", "asked"} | PERSONAL_FILLER)
+            return self.repeated_questions(user, subject)
+        personal = self._personal(user, text, words)
+        if personal is not None:
+            return personal
+        if self.asker.ready and self.looks_like_question(text, words):
+            return self.ask(user, text)  # "IR ante enti" is a question, not a file search
         return self.search(user, text, 0)
+
+    @staticmethod
+    def looks_like_question(text: str, words: list[str]) -> bool:
+        if text.strip().endswith("?") and len(words) >= 2:
+            return True
+        return len(words) >= 3 and any(w in TYPED_QUESTION_WORDS for w in words)
+
+    def _personal(self, user: User, text: str, words: list[str]) -> list[Reply] | None:
+        """'my seat' / 'seat ekkada' -> your own seat; 'timetable' / 'exams eppudu' -> your own exams (like 'bus').
+        Only short messages about the student themselves; a 📄 button still shows the files."""
+        if not words or len(words) > 5:
+            return None
+        rest = [w for w in words if w not in PERSONAL_FILLER]
+        p = self.store.profile(user.id)
+        lang = self.lang(user)
+        if rest and all(w in SEAT_WORDS for w in rest) and p.student_id:
+            out = self.myseat(user)
+            query = "seating"
+        elif rest and all(w in EXAM_WORDS for w in rest) and (p.branch or p.student_id):
+            from .jobs import my_exams_text
+
+            out = [Text(my_exams_text(self, user.id, lang, local_today()))]
+            query = "timetable"
+        else:
+            return None
+        self._remember(user.id, query)
+        self.store.log_search(user.id, f"mine: {text}", 1)
+        files = [Button(t("btn_files", lang), "all:0")]
+        if out and isinstance(out[-1], Text):
+            out[-1] = Text(out[-1].text, [*out[-1].buttons, files])
+        return out
 
     # ------------------------------------------------------------------ search
     def search(self, user: User, query: str, page: int = 0, edit: bool = False,
@@ -750,7 +813,7 @@ class Brain:
         return out
 
     def _not_found(self, query: str, lang: str = "en") -> list[Reply]:
-        replies: list[Reply] = [Text(t("not_found", lang, q=esc(query)))]
+        replies: list[Reply] = [Text(t("not_found", lang, q=esc(query)), [[Button(t("btn_request", lang), "req")]])]
         misses = self.store.miss_count(query)
         if misses == MISS_ALERT_AT:
             replies.append(Notify(self.admin_ids(), f"🕳 {misses} students searched for <b>{esc(query)}</b> and "
@@ -893,6 +956,13 @@ class Brain:
                 return out
             if kind == "sa":
                 return self.send_all(user)
+            if kind == "sv":  # ⭐ Save / un-save
+                on = self.store.toggle_save(user.id, int(parts[1]))
+                return [Toast(t("saved_on" if on else "saved_off", self.lang(user)))]
+            if kind == "rq":
+                return self.repeated_for_doc(user, int(parts[1]))
+            if kind == "req":
+                return self.request_file(user)
             if kind == "aq":  # 🤖 Ask this file: the next message is a question about it
                 d = self.store.get(int(parts[1]))
                 lang = self.lang(user)
@@ -1065,6 +1135,20 @@ class Brain:
             return self._send_to_audience(user, d)
         if action == "seats":
             return self._seat_alerts(user, d)
+        if action == "hold":
+            if self.pending_sends.pop(doc_id, None):
+                return [Toast("⏸ Held"), Text(f"⏸ Held. Nobody got <b>{esc(d.title)}</b>. Tap 📣 Send now when it's right.",
+                                             [[Button("📣 Send now", f"a:sendnow:{doc_id}")]], edit=True)]
+            return [Toast("It was already sent (or held).")]
+        if action == "sendnow":
+            item = self.pending_sends.pop(doc_id, None)
+            kind = item[2] if item else ("seats" if d.category == "seating" else "tt")
+            out = self._personal_items(d, kind)
+            if not out:
+                return [Toast("No student to send to yet.")]
+            n = len(out[0].items)
+            return [Toast("📣 Sending"), Text(f"📣 Sending <b>{esc(d.title)}</b> to {n} student(s), each their own.",
+                                             edit=True), *out]
         return [Toast("Unknown action.")]
 
     def recipients(self, d: Doc, exclude: int = 0) -> list[tuple[int, Profile]]:
@@ -1178,10 +1262,183 @@ class Brain:
         for old in older:  # same title + same category + same class = a new version of that file
             self.store.replace_doc(old.id, d.id)
             notes.append(f"🔁 Replaces #{old.id} (old version retired; its share link now opens this one)")
+        out: list[Reply] = []
+        asked = self._answer_requests(d)  # 📩 students who asked for this file get it now
+        if asked:
+            notes.append(f"📬 {len(asked.items)} student(s) who asked for this file were sent it.")
+            out.append(asked)
         note = ("✅ Saved" + ai_note) if cat else "✅ Saved. I couldn't tell the category, please pick one:"
         if notes:
             note += "\n" + "\n".join(notes)
-        return [self._card(d, note, picker=cat is None or bool(ai_note))]
+        out.insert(0, self._card(d, note, picker=cat is None or bool(ai_note)))
+        auto = self._schedule_personal(user, d, original_caption)
+        if auto:
+            out.append(auto)
+        return out
+
+    # ------------------------------------------------------------------ personal pop-ups (seating plan, timetable)
+    def _schedule_personal(self, user: User, d: Doc, caption: str) -> Text | None:
+        """A seating plan or exam timetable goes to every student as THEIR OWN message (like the bus) a minute after
+        upload, unless the uploader taps ⏸ Hold or wrote #nosend."""
+        kind = "seats" if d.category == "seating" else "tt" if self.store.doc_exams(d.id) else ""
+        if not kind or re.search(r"#no\s?send\b", caption or "", re.I):
+            return None
+        n = len(self._personal_items(d, kind)[0].items) if self._personal_items(d, kind) else 0
+        if not n:
+            return None
+        self.pending_sends[d.id] = (time.monotonic() + AUTO_SEND_SECONDS, user.id, kind)
+        what = "their own hall, row and seat" if kind == "seats" else "their own exam dates (and seat, once known)"
+        return Text(f"📣 In about a minute, <b>{n}</b> student(s) each get {what}.",
+                    [[Button("📣 Send now", f"a:sendnow:{d.id}"), Button("⏸ Hold", f"a:hold:{d.id}")]])
+
+    def _personal_items(self, d: Doc, kind: str) -> list[Reply]:
+        if kind == "seats":
+            out = self._seat_alerts(User(0), d)
+            return [r for r in out if isinstance(r, PersonalNotify)]
+        exams = self.store.doc_exams(d.id)
+        if not exams:
+            return []
+        from .jobs import pretty_day
+
+        today = local_today()
+        seating = [x for x in self.store.all_docs() if x.category == "seating" and x.body]
+        items = []
+        for uid, prof in self.recipients(d):
+            seats = {}
+            if prof.student_id and seating:
+                for h in seat_lookup(prof.student_id, seating, today):
+                    if h.day:
+                        seats.setdefault(h.day.isoformat(), h.where)
+            lines = []
+            for day, session, subject in exams:
+                if day < today.isoformat():
+                    continue
+                lines.append(f"📝 <b>{pretty_day(day)}</b>{f' ({session})' if session else ''}: {esc(subject)}"
+                             + (f"\n    🪑 {esc(seats[day])}" if day in seats else ""))
+            if lines:
+                items.append((uid, t("tt_alert", prof.lang, title=esc(short(d.title, 60)), lines="\n".join(lines[:15])),
+                              None))
+        return [PersonalNotify(items)] if items else []
+
+    def due_sends(self) -> list[Reply]:
+        """Called by the scheduler every few seconds: personal pop-ups whose minute is up."""
+        now = time.monotonic()
+        out: list[Reply] = []
+        for doc_id, (when, uploader, kind) in list(self.pending_sends.items()):
+            if when > now:
+                continue
+            self.pending_sends.pop(doc_id, None)
+            d = self.store.get(doc_id)
+            if not d:
+                continue
+            items = self._personal_items(d, kind)
+            if items:
+                out += items
+                out.append(Notify([uploader], f"📣 Sent <b>{esc(d.title)}</b> to {len(items[0].items)} student(s), "
+                                              "each their own."))
+        return out
+
+    # ------------------------------------------------------------------ 📩 file requests
+    def request_file(self, user: User) -> list[Reply]:
+        lang = self.lang(user)
+        q = self.last_query.get(user.id, "")
+        if not q:
+            return [Toast(t("expired", lang))]
+        p = self.store.profile(user.id)
+        if not self.store.add_request(user.id, q, p.branch, p.year, p.section):
+            return [Toast("📩"), Text(t("req_again", lang))]
+        staff = self._class_staff(p)
+        who = "Your class rep / teacher" if staff else "The admins"
+        cls = Klass(p.branch, p.year, p.section).label if p.branch and p.year else (p.branch or "a student")
+        note = (f"📩 A student ({esc(cls)}) asked for <b>{esc(q)}</b>. Upload it with a caption like that and they'll "
+                "get it automatically. /requests lists all open requests.")
+        return [Toast("📩"), Text(t("req_done", lang, who=who)), Notify(staff or self.admin_ids(), note)]
+
+    def _class_staff(self, p: Profile) -> list[int]:
+        """The student's own CR and class teacher, and their HOD."""
+        self.real_role(0)
+        out = []
+        for uid, r in self._roles.items():
+            if r.name in ("cr", "teacher") and p.branch and r.dept == p.branch and r.year == p.year and \
+                    (not r.section or not p.section or r.section == p.section):
+                out.append(uid)
+            elif r.name == "hod" and p.branch and r.dept == p.branch:
+                out.append(uid)
+        return sorted(set(out))
+
+    def _answer_requests(self, d: Doc) -> PersonalNotify | None:
+        """A new upload that matches what students asked for: send it to them (once)."""
+        open_ = self.store.open_requests()
+        if not open_:
+            return None
+        hits, items = [], []
+        for r in open_:
+            ranked = Searcher(self.s.categories, self.s.branches).rank([d], r["query"], self.finder.aliases)
+            if ranked.full and in_audience(d.audience, r["branch"], r["year"], r["section"]):
+                hits.append(r["id"])
+                lang = self.store.profile(r["user_id"]).lang
+                items.append((r["user_id"], t("req_found", lang, q=esc(r["query"])), d))
+        self.store.close_requests(hits, d.id)
+        return PersonalNotify(items) if items else None
+
+    def requests_cmd(self, user: User) -> list[Reply]:
+        r = self.role(user.id)
+        top = r is not None and r.name in ("owner", "dean")
+        rows = [x for x in self.store.open_requests()
+                if top or (r and in_audience(r.audience(), x["branch"], x["year"], x["section"]))]
+        if not rows:
+            return [Text("📩 No open file requests. 🎉")]
+        from collections import Counter
+
+        counts = Counter(x["query"] for x in rows)
+        lines = ["📩 <b>Files students asked for</b> (upload one with a caption like this and they get it):", ""]
+        lines += [f"{n}× <code>{esc(q)}</code>" for q, n in counts.most_common(20)]
+        return [Text("\n".join(lines))]
+
+    # ------------------------------------------------------------------ ⭐ my files, 🔁 repeated questions
+    def my_files(self, user: User) -> list[Reply]:
+        lang = self.lang(user)
+        docs = self.store.saved_docs(user.id)
+        if not docs:
+            return [Text(t("myfiles_none", lang))]
+        return [Text(t("myfiles_head", lang), [self._doc_button(d) for d in docs[:30]])]
+
+    def repeated_questions(self, user: User, subject: str, papers: list[Doc] | None = None) -> list[Reply]:
+        from .pyq import repeated
+
+        lang = self.lang(user)
+        if papers is None:
+            pyqs = [d for d in self.store.all_docs() if d.category == "pyq"]
+            if subject.strip():
+                ranked = Searcher(self.s.categories, self.s.branches).rank(pyqs, subject, self.finder.aliases)
+                papers = ranked.full or ranked.partial
+            else:
+                papers = pyqs
+        label = subject.strip().upper() if len(subject.strip()) <= 6 else subject.strip().title()
+        label = label or "all subjects"
+        if len(papers) < 2:
+            return [Text(t("rep_few", lang, subject=esc(label), n=len(papers)))]
+        found, used = repeated(papers)
+        if not found:
+            return [Text(t("rep_none", lang, subject=esc(label), n=used))]
+        lines = [t("rep_head", lang, subject=esc(label), n=used), ""]
+        for i, q in enumerate(found, 1):
+            lines.append(f"{i}. {esc(short(q.text, 160))}\n    <i>{q.times}× · {esc(', '.join(q.papers))}</i>")
+        rows = [self._doc_button(d) for d in papers[:4]]
+        return [Text("\n".join(lines), rows)]
+
+    def repeated_for_doc(self, user: User, doc_id: int) -> list[Reply]:
+        from rapidfuzz import fuzz
+
+        from .pyq import subject_of
+
+        d = self.store.get(doc_id)
+        if not d:
+            return [Text(t("file_gone", self.lang(user)))]
+        subject = subject_of(d.title)
+        pyqs = [x for x in self.store.all_docs() if x.category == "pyq"]
+        same = [x for x in pyqs if x.id == d.id or (subject and fuzz.token_set_ratio(subject, subject_of(x.title)) >= 85)]
+        return self.repeated_questions(user, subject or d.title, same)
 
     def pending_upload_button(self, user: User, kind: str, token: str) -> list[Reply]:
         item = self.pending_upload.pop(token, None)
@@ -1800,6 +2057,8 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
                 return [Text("🎉 No failed searches yet.")]
             body = "\n".join(f"{n}× <code>{esc(q)}</code>" for q, n in rows)
             return [Text(f"🕳 <b>Searches that found nothing</b> (upload these, or teach a short form with /alias)\n\n{body}")]
+        if name == "requests":
+            return self.requests_cmd(user)
         if name == "trash":
             r = self.role(user.id)
             items = [d for d in self.store.trash(30) if can_manage(r, d.audience, d.uploaded_by, user.id)]
