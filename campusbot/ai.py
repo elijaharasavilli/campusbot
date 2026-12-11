@@ -36,6 +36,13 @@ OCR_PROMPT = (
     "Do not summarise, translate or add anything. If there is no text, reply with nothing."
 )
 
+TRANSCRIBE_PROMPT = (
+    "This is a college student's voice note: a question or a file they are looking for. Students in India mix "
+    "Telugu, Tamil or Hindi with English. Write down exactly what they said, using ONLY English (Latin) letters, "
+    "for example 'IR ante enti', 'CN question bank venum', 'DBMS notes bhejo'. Never use Telugu, Tamil or "
+    "Devanagari script, and don't translate or answer. Reply with only the words they said; nothing if it's silent."
+)
+
 
 @dataclass
 class AIConfig:
@@ -198,6 +205,11 @@ class AI:
     # ------------------------------------------------------------------ OCR (photos and scanned PDFs)
     def ocr(self, data: bytes, mime: str) -> str | None:
         return self._vision(data, mime, OCR_PROMPT, json_mode=False)
+
+    def transcribe(self, data: bytes, mime: str) -> str | None:
+        """A student's voice note -> text in ENGLISH letters (Tenglish/Tanglish/Hinglish stay mixed). None if it can't."""
+        text = self._vision(data, mime or "audio/ogg", TRANSCRIBE_PROMPT, json_mode=False)
+        return " ".join(text.split())[:500] if text else None
 
     def vision_json(self, data: bytes, mime: str, prompt: str) -> dict | None:
         """Read a picture and answer with a JSON object (used for the daily bus sheet). None if it can't."""

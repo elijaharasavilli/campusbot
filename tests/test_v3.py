@@ -213,13 +213,15 @@ def test_detect_language():
 
 
 def test_every_text_has_all_four_languages():
+    native, mixed = {"ta", "te", "hi"}, {"tel", "tal", "hil"}  # mixed = Tenglish/Tanglish/Hinglish in English letters
     for key, langs in T.items():
-        assert set(langs) >= {"en", "ta", "te", "hi"}, key
-        for lang in ("en", "ta", "te", "hi"):
+        assert "en" in langs and (set(langs) >= native or set(langs) >= mixed), key
+        for lang in (x for x in langs if x != "en"):
             names = {x.split("}")[0] for x in langs["en"].split("{")[1:]}
             for n in names:
                 assert "{" + n + "}" in langs[lang], (key, lang, n)
     assert t("muted", "xx") == t("muted", "en")  # unknown language falls back to English
+    assert t("muted", "tel") == t("muted", "en")  # Tenglish falls back to English letters, never Telugu script
 
 
 def test_replies_follow_the_language_of_each_message(brain, upload):

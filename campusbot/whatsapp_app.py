@@ -50,7 +50,7 @@ MAX_TG_DOWNLOAD = 20 * 1024 * 1024
 GREETINGS = {"hi", "hii", "hiii", "hello", "hey", "helo", "start", "menu", "/start", "/menu", "vanakkam", "namaste",
              "namaskaram", "hai"}
 COMMANDS = {"start", "help", "adminhelp", "latest", "alerts", "subscribe", "find", "myid", "myseat", "myexams", "mybus", "bus", "ask",
-            "profile", "popular",
+            "profile", "popular", "lang", "language",
             "mute", "unmute"}
 NO_WA = {"reindex"}  # Telegram-only admin tools
 
@@ -286,6 +286,8 @@ class WhatsAppBot:
             return await asyncio.to_thread(b.button, user, data) if data else []
         if kind == "button":  # a quick-reply button of a template message
             return await asyncio.to_thread(b.text, user, (msg.get("button") or {}).get("text", ""))
+        if kind == "audio" and ((msg.get("audio") or {}).get("voice") or not await asyncio.to_thread(b.is_admin, user.id)):
+            return await self.on_voice(user, msg)  # 🎤 a voice note is a question or a search, not an upload
         if kind in ("document", "image", "video", "audio"):
             return await self.on_file(user, msg, kind)
         if kind != "text":
@@ -334,11 +336,23 @@ class WhatsAppBot:
             return await asyncio.to_thread(b.profile_menu, user)
         if name == "popular":
             return await asyncio.to_thread(b.popular, user)
+        if name in ("lang", "language"):
+            return await asyncio.to_thread(b.language_menu, user)
         if name in ("mute", "unmute"):
             return await asyncio.to_thread(b.mute, user, name == "mute")
         if name in NO_WA:
             return [Text("This tool works in the Telegram bot only.")]
         return await asyncio.to_thread(b.command, user, name, arg)
+
+    async def on_voice(self, user: User, msg: dict) -> list[Reply]:
+        media = msg.get("audio") or {}
+        if not media.get("id"):
+            return []
+        try:
+            data, mime = await self.download(media["id"])
+        except (WhatsAppError, httpx.HTTPError):
+            return [Text("🎤 I couldn't download that voice note. Please try again, or type it.")]
+        return await asyncio.to_thread(self.brain.voice, user, data, media.get("mime_type") or mime or "audio/ogg")
 
     async def on_file(self, user: User, msg: dict, kind: str) -> list[Reply]:
         b = self.brain

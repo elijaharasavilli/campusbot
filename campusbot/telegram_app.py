@@ -205,7 +205,8 @@ class TelegramBot:
             return
         rm: Any = markup(r.buttons)
         if rm is None and r.keyboard and private:
-            rm = ReplyKeyboardMarkup(r.keyboard, resize_keyboard=True, is_persistent=True)
+            # folds away after a tap (the ⊞ icon next to the message box brings it back), so the chat stays readable
+            rm = ReplyKeyboardMarkup(r.keyboard, resize_keyboard=True, one_time_keyboard=True)
         chunks = split_html(r.text, 4096)
         for i, chunk in enumerate(chunks):  # long lists are split; buttons go on the last part
             await context.bot.send_message(chat_id, chunk, parse_mode=ParseMode.HTML,
@@ -474,6 +475,30 @@ class TelegramBot:
                 pass
         await self.render(update, context, await asyncio.to_thread(self.brain.ask, user_of(update), q))
 
+    async def on_lang(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.language_menu, user_of(update)))
+
+    async def on_voice(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """🎤 Voice note in a private chat: AI writes it down (English letters), then search or Ask mode."""
+        msg = update.effective_message
+        if not msg or not msg.voice:
+            return
+        chat_id = update.effective_chat.id if update.effective_chat else None
+        if msg.voice.file_size and msg.voice.file_size > MAX_DOWNLOAD:
+            await self.render(update, context, [Text("🎤 That voice note is too long. Please keep it under a minute.")])
+            return
+        try:
+            if chat_id is not None:
+                await context.bot.send_chat_action(chat_id, "typing")
+            f = await context.bot.get_file(msg.voice.file_id)
+            data = bytes(await f.download_as_bytearray())
+        except TelegramError as e:
+            log.warning("voice download failed: %s", e)
+            await self.render(update, context, [Text("🎤 I couldn't get that voice note. Please try again, or type it.")])
+            return
+        mime = msg.voice.mime_type or "audio/ogg"
+        await self.render(update, context, await asyncio.to_thread(self.brain.voice, user_of(update), data, mime))
+
     async def on_popular(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self.render(update, context, await asyncio.to_thread(self.brain.popular, user_of(update)))
 
@@ -597,6 +622,7 @@ class TelegramBot:
                 BotCommand("myseat", "My exam seat"), BotCommand("myexams", "My coming exams"),
                 BotCommand("mybus", "My bus today"), BotCommand("ask", "Ask a question about the notes"),
                 BotCommand("popular", "Popular files this week"),
+                BotCommand("lang", "Reply language: Tenglish, Tanglish, Hinglish, English"),
                 BotCommand("alerts", "Class alerts on/off"), BotCommand("myid", "My ID number"),
                 BotCommand("find", "Search: /find cn qb"), BotCommand("help", "How to use")]
         try:
@@ -636,6 +662,8 @@ class TelegramBot:
         app.add_handler(CommandHandler(["mybus", "bus"], self.on_mybus))
         app.add_handler(CommandHandler("ask", self.on_ask))
         app.add_handler(CommandHandler("popular", self.on_popular))
+        app.add_handler(CommandHandler(["lang", "language"], self.on_lang))
+        app.add_handler(MessageHandler(filters.VOICE & filters.ChatType.PRIVATE, self.on_voice))
         app.add_handler(CommandHandler("reindex", self.on_reindex))
         app.add_handler(CommandHandler(ADMIN_COMMANDS, self.on_admin_command))
         app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO,

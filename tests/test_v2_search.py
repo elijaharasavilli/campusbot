@@ -124,7 +124,8 @@ def test_llm_rewrite_rescues_messy_queries(settings, store):
     b = brain_with(settings, store, ai)
     up(b, "Computer Networks question bank #qb")
     r = b.text(STUDENT, "nenu emi chadavali bro")[0]
-    assert "Did you mean" in r.text and "Showing results for" in r.text and ids([r]) == [1]
+    # Tenglish in English letters gets a Tenglish reply ("Meeru adigindi idena…"), still in English letters
+    assert "Meeru adigindi idena" in r.text and "Showing results for" in r.text and ids([r]) == [1]
 
 
 def test_ai_failures_never_break_search(settings, store):

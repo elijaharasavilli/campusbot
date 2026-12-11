@@ -296,3 +296,26 @@ def test_bus_message_on_whatsapp_is_text(wa, store):
     store.touch_user(UID, "Asha", "")
     assert run(brain.outbox.deliver([(UID, "🚌 Bus 1A", BusPhoto("TGFILE", (0.1, 0.2)))]))["ok"] == 1
     assert "Bus 1A" in graph.texts()
+
+
+def test_voice_note_is_transcribed_then_searched(wa):
+    bot, graph, brain = wa
+    voice = {"from": PHONE, "id": "v1", "type": "audio", "audio": {"id": "INCOMING1", "voice": True,
+                                                                    "mime_type": "audio/ogg"}}
+    run(bot.handle(voice, "Asha"))
+    assert "Voice questions aren't switched on yet" in graph.texts()  # no AI key in this test
+    graph.sent.clear()
+    heard = []
+
+    class Ears:
+        can_ocr = True
+        can_chat = can_embed = enabled = False
+
+        def transcribe(self, data, mime):
+            heard.append((data[:4], mime))
+            return "quantum physics notes kavali"
+
+    brain.ai = Ears()
+    run(bot.handle({**voice, "id": "v2"}, "Asha"))
+    assert heard and heard[0][1] == "audio/ogg"
+    assert "Vinnadi" in graph.texts() and "quantum physics" in graph.texts()

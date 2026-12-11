@@ -15,26 +15,74 @@ _SCRIPTS = {
 }
 
 
-LANG_NAMES = {"en": "English", "ta": "Tamil", "te": "Telugu", "hi": "Hindi"}
+LANG_NAMES = {"en": "English", "ta": "Tamil", "te": "Telugu", "hi": "Hindi",
+              "tel": "Tenglish", "tal": "Tanglish", "hil": "Hinglish"}
+
+# How most students really type: Telugu / Tamil / Hindi mixed with English, in ENGLISH letters.
+# tel = Tenglish, tal = Tanglish, hil = Hinglish. Replies to them stay in English letters too.
+MIXED = ("tel", "tal", "hil")
+_ROMAN_WORDS = {
+    "tel": {"ante", "enti", "emiti", "emi", "cheppu", "cheppandi", "cheppara", "chepu", "ela", "elaa", "ekkada",
+            "ivvu", "ivvandi", "kavali", "kaavali", "kaavaali", "undi", "unnayi", "ledu", "levu", "enduku", "eppudu",
+            "evaru", "chesi", "cheyali", "cheyyali", "cheyandi", "nenu", "naaku", "naku", "meeru", "garu", "pampu",
+            "pampandi", "pampinchu", "telusu", "teliyadu", "avunu", "kaadu", "entha", "inka", "inkaa", "ippudu",
+            "kosam", "gurinchi", "vundi", "chudu", "chudandi", "raadu", "raledu", "ayindi", "aindi", "matrame",
+            "bagundi", "chala", "chaala", "emaina", "emanna", "dorikindi", "dorakaledu", "ninna", "repu", "vivaramga",
+            "nundi", "lekapothe", "cheppagalava", "kada", "andi"},
+    "tal": {"enna", "ennaa", "epdi", "eppadi", "enga", "enge", "venum", "venam", "vendum", "venumaa", "iruka",
+            "irukka", "irukku", "iruku", "illa", "illai", "sollu", "sollunga", "solu", "kudu", "kudunga", "anupu",
+            "anuppu", "anupunga", "pannu", "pannunga", "theriyum", "theriyala", "theriyadhu", "yaaru", "edhu",
+            "idhu", "adhu", "ennachu", "romba", "konjam", "machi", "macha", "naan", "unga", "enaku", "enakku",
+            "ungaluku", "eppo", "kitta", "pathi", "patthi", "paaru", "paarunga", "panna", "pannalam", "mudiyum",
+            "mudiyala", "seri", "ennoda", "namma", "kelunga", "kelu", "innum", "vilakkam", "yen"},
+    "hil": {"kya", "kyaa", "hai", "hain", "kaise", "kaisa", "kaisi", "kyu", "kyun", "kyon", "kab", "kahan", "kaha",
+            "kaun", "batao", "bataiye", "bata", "chahiye", "chaiye", "bhejo", "bhej", "bhai", "yaar", "mujhe",
+            "mera", "mere", "meri", "aap", "aapka", "nahi", "nahin", "kuch", "karo", "karna", "karte", "matlab",
+            "samjhao", "samjha", "wala", "wali", "abhi", "accha", "acha", "thoda", "jaldi", "dedo", "dena",
+            "milega", "sakte", "sakta", "hoga", "hota", "raha", "rahi", "aur", "kaunsa", "konsa", "bolo"},
+}
 
 
 def detect(text: str) -> str | None:
-    """'ta' / 'te' / 'hi' when the text uses that script, 'en' for clear English, None when unsure."""
+    """'ta' / 'te' / 'hi' for that script, 'tal' / 'tel' / 'hil' for Tanglish / Tenglish / Hinglish in English
+    letters, 'en' for plain English, None when unsure."""
     if not text:
         return None
     counts = {lang: len(rx.findall(text)) for lang, rx in _SCRIPTS.items()}
     best = max(counts, key=counts.get)
     if counts[best] >= 2:
         return best
+    words = re.findall(r"[a-z]+", text.lower())
+    hits = {lang: sum(1 for w in words if w in vocab) for lang, vocab in _ROMAN_WORDS.items()}
+    mixed = max(hits, key=hits.get)
+    if hits[mixed] >= 1 and sorted(hits.values())[-2] < hits[mixed]:
+        return mixed
     letters = re.findall(r"[A-Za-z]", text)
     return "en" if len(letters) >= 2 else None
+
+
+def ai_language(lang: str) -> str:
+    """How to tell the AI which language to write in."""
+    return {
+        "ta": "Tamil", "te": "Telugu", "hi": "Hindi",
+        "tel": ("Tenglish: Telugu mixed with English, written ONLY in English letters, the way students chat "
+                "(for example 'IR ante documents nundi correct information ni vethiki ivvadam'). Keep technical terms "
+                "in English. Never use Telugu script"),
+        "tal": ("Tanglish: Tamil mixed with English, written ONLY in English letters, the way students chat "
+                "(for example 'IR na documents la irundhu correct information ah kandupidikiradhu'). Keep technical "
+                "terms in English. Never use Tamil script"),
+        "hil": ("Hinglish: Hindi mixed with English, written ONLY in English letters, the way students chat "
+                "(for example 'IR matlab documents mein se sahi information dhundna'). Keep technical terms in "
+                "English. Never use Devanagari script"),
+    }.get(lang, "English")
 
 
 T: dict[str, dict[str, str]] = {
     "welcome": {
         "en": "👋 Welcome to <b>{college} CampusBot</b>!\n\nEvery college file in one place ({n} so far).\n\n"
-              "🔎 <b>Type anything</b> in English, தமிழ், తెలుగు or हिन्दी, e.g.\n<code>cn qb</code> · <code>dbms unit 3</code> · "
-              "<code>cia 1 timetable</code>\n🪑 Type your <b>ID number</b> to find your exam seat.\n🤖 /ask a question about your notes.",
+              "🔎 <b>Type anything</b>, in English or mixed like Tenglish, Tanglish or Hinglish, e.g.\n<code>cn qb</code> · "
+              "<code>dbms unit 3 kavali</code> · <code>cia 1 timetable</code>\n🪑 Type your <b>ID number</b> to find your exam seat."
+              "\n🤖 /ask a question about your notes, or send a 🎤 <b>voice note</b>.",
         "ta": "👋 <b>{college} CampusBot</b>-க்கு வரவேற்கிறோம்!\n\nகல்லூரியின் எல்லா கோப்புகளும் ஒரே இடத்தில் ({n}).\n\n"
               "🔎 <b>எதையும் தட்டச்சு செய்யுங்கள்</b> (தமிழ், English…), உதா.\n<code>cn qb</code> · <code>dbms unit 3</code> · "
               "<code>cia 1 timetable</code>\n🪑 தேர்வு இருக்கை அறிய உங்கள் <b>ID எண்ணை</b> அனுப்புங்கள்.\n🤖 /ask குறிப்புகளைப் பற்றி கேள்வி கேளுங்கள்.",
@@ -285,9 +333,35 @@ T: dict[str, dict[str, str]] = {
 }
 
 
+# ---- v3.6: Tenglish / Tanglish / Hinglish (English letters) and voice
+T.update({
+    "ask_head": {**T["ask_head"], "tel": "🤖 <b>Mee college files nundi:</b>", "tal": "🤖 <b>Unga college files la irundhu:</b>", "hil": "🤖 <b>Aapki college files se:</b>"},
+    "ask_note": {**T["ask_note"], "tel": "<i>Kinda unna files lo unnadi matrame AI cheppindi. Okasari check cheyandi.</i>", "tal": "<i>Keela irukura files la irukuradha vechu mattum AI sonnadhu. Oru thadava check pannunga.</i>", "hil": "<i>Sirf neeche wali files ke basis pe AI ka answer. Ek baar check kar lena.</i>"},
+    "ask_none": {**T["ask_none"], "tel": "🤖 Upload chesina files lo answer dorakaledu. File kosam search cheyandi, leda teacher ni adagandi.", "tal": "🤖 Upload panna files la answer kidaikala. File ah search pannunga, illa teacher kitta kelunga.", "hil": "🤖 Upload ki hui files mein answer nahi mila. File search karo, ya teacher se pucho."},
+    "ask_now": {**T["ask_now"], "tel": "🤖 Mee question ippudu type cheyandi, e.g. <code>IR ante enti?</code>\nAapadaniki <code>cancel</code> pampandi.", "tal": "🤖 Unga question ah ippo type pannunga, e.g. <code>IR na enna?</code>\nNiruththa <code>cancel</code> anupunga.", "hil": "🤖 Apna question abhi type karo, e.g. <code>IR kya hai?</code>\nRokne ke liye <code>cancel</code> bhejo."},
+    "ask_maybe": {**T["ask_maybe"], "tel": "📎 Ee files lo undochu:", "tal": "📎 Indha files la irukalam:", "hil": "📎 In files mein ho sakta hai:"},
+    "ask_busy": {**T["ask_busy"], "tel": "🤖 AI ippudu busy ga undi. Oka nimisham tarvata try cheyandi.", "tal": "🤖 AI ippo busy ah iruku. Oru nimisham kalichu try pannunga.", "hil": "🤖 AI abhi busy hai. Ek minute baad try karo."},
+    "ask_file": {**T["ask_file"], "tel": "🤖 <b>{title}</b> gurinchi emaina adagandi. Question ippudu type cheyandi (leda <code>cancel</code>).", "tal": "🤖 <b>{title}</b> pathi edhu venaalum kelunga. Question ah ippo type pannunga (illa <code>cancel</code>).", "hil": "🤖 <b>{title}</b> ke baare mein kuch bhi pucho. Question abhi type karo (ya <code>cancel</code>)."},
+    "kp_head": {**T["kp_head"], "tel": "📝 <b>Mukhyamaina points: {title}</b>", "tal": "📝 <b>Mukkiyamana points: {title}</b>", "hil": "📝 <b>Main points: {title}</b>"},
+    "kp_qs": {**T["kp_qs"], "tel": "❓ <b>Exam lo raavachina questions</b>", "tal": "❓ <b>Exam la varakoodiya questions</b>", "hil": "❓ <b>Exam mein aa sakne wale questions</b>"},
+    "kp_note": {**T["kp_note"], "tel": "<i>Ee file nundi matrame AI tayaru chesindi. Full details kosam file chudandi.</i>", "tal": "<i>Indha file la irundhu mattum AI ready pannadhu. Full details ku file ah paarunga.</i>", "hil": "<i>Sirf is file se AI ne banaya. Full details ke liye file dekho.</i>"},
+    "results": {**T["results"], "tel": "🔎 “{q}” kosam <b>{n}</b> file(s)", "tal": "🔎 “{q}” ku <b>{n}</b> file(s)", "hil": "🔎 “{q}” ke liye <b>{n}</b> file(s)"},
+    "tap_file": {**T["tap_file"], "tel": "File kosam tap cheyandi:", "tal": "File venumna tap pannunga:", "hil": "File lene ke liye tap karo:"},
+    "not_found": {**T["not_found"], "tel": "😕 “{q}” inka upload cheyaledu.\n\nAdmins ki cheppanu. Chinna word try cheyandi (e.g. <code>dbms</code>) leda category chudandi.", "tal": "😕 “{q}” innum upload aagala.\n\nAdmins ku solliten. Chinna word try pannunga (e.g. <code>dbms</code>) illa category paarunga.", "hil": "😕 “{q}” abhi upload nahi hua.\n\nAdmins ko bata diya. Chhota word try karo (e.g. <code>dbms</code>) ya category dekho."},
+    "did_you_mean": {**T["did_you_mean"], "tel": "🤔 <b>Meeru adigindi idena…</b>", "tal": "🤔 <b>Neenga kettadhu idhuva…</b>", "hil": "🤔 <b>Kya aapka matlab yeh tha…</b>"},
+    "cancelled": {**T["cancelled"], "tel": "Sare, cancel chesanu.", "tal": "Seri, cancel panniten.", "hil": "Theek hai, cancel kar diya."},
+    "heard": {"en": "🎤 I heard: <i>{text}</i>", "tel": "🎤 Vinnadi: <i>{text}</i>", "tal": "🎤 Ketadhu: <i>{text}</i>", "hil": "🎤 Suna: <i>{text}</i>"},
+    "voice_fail": {"en": "🎤 I couldn't understand that voice note. Please try again, or type it.", "tel": "🎤 Aa voice note ardham kaaledu. Malli try cheyandi, leda type cheyandi.", "tal": "🎤 Andha voice note puriyala. Thirumba try pannunga, illa type pannunga.", "hil": "🎤 Voice note samajh nahi aaya. Phir se try karo, ya type karo."},
+    "voice_off": {"en": "🎤 Voice questions aren't switched on yet. Please type your question.", "tel": "🎤 Voice questions inka on cheyaledu. Mee question type cheyandi.", "tal": "🎤 Voice questions innum on aagala. Unga question ah type pannunga.", "hil": "🎤 Voice questions abhi on nahi hain. Apna question type karo."},
+    "btn_more": {"en": "💬 Explain more", "tel": "💬 Inka vivaramga cheppu", "tal": "💬 Innum vilakkama sollu", "hil": "💬 Aur detail mein batao"},
+    "lang_head": {"en": "🌐 <b>Reply language</b> (now: {now})\nPick how the bot should reply. <b>Auto</b> follows how you type.", "tel": "🌐 <b>Reply language</b> (ippudu: {now})\nBot ela reply ivvalo select cheyandi. <b>Auto</b> = meeru type chesinattu.", "tal": "🌐 <b>Reply language</b> (ippo: {now})\nBot epdi reply pannanum nu select pannunga. <b>Auto</b> = neenga type pannra maadhiri.", "hil": "🌐 <b>Reply language</b> (abhi: {now})\nBot kaise reply kare, select karo. <b>Auto</b> = jaise aap type karte ho."},
+    "lang_saved": {"en": "✅ Replies will now come in <b>{name}</b>.", "tel": "✅ Ikanunchi replies <b>{name}</b> lo vastayi.", "tal": "✅ Ini replies <b>{name}</b> la varum.", "hil": "✅ Ab replies <b>{name}</b> mein aayenge."},
+})
+
+
 def t(key: str, lang: str = "en", **kw) -> str:
     table = T.get(key, {})
-    text = table.get(lang) or table.get("en") or key
+    text = table.get(lang) or table.get("en") or key  # Tenglish/Tanglish/Hinglish fall back to English, not script
     try:
         return text.format(**kw)
     except (KeyError, IndexError):

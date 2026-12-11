@@ -18,6 +18,9 @@ STOPWORDS = {
     "anupu", "anuppu", "anupunga", "venum", "venam", "vendum", "iruka", "irukka", "irukaa", "da", "di", "machi",
     "macha", "pa", "enaku", "kudunga", "kudu", "konjam", "yaaravathu", "pampu", "pampandi", "kaavali", "anna",
     "akka", "chahiye", "bhejo", "bhej", "bhai", "yaar", "kya", "hai", "mujhe", "koi", "dedo", "dijiye",
+    "ante", "enti", "emiti", "emi", "cheppu", "cheppandi", "ivvu", "kaavaali", "undi", "unda", "kosam", "gurinchi",
+    "nenu", "naaku", "naku", "meeru", "andi", "garu", "enna", "edhu", "idhu", "sollu", "sollunga", "pathi",
+    "batao", "bataiye", "matlab", "samjhao", "kaise", "aur", "hain", "wala", "wali", "abhi", "chaiye",
     # the same in native scripts
     "வேண்டும்", "அனுப்பு", "அனுப்புங்கள்", "இருக்கா", "கொடுங்க", "కావాలి", "పంపండి", "పంపు", "ఇవ్వండి",
     "चाहिए", "भेजो", "भेजिए", "दो", "दीजिए", "मुझे", "है",

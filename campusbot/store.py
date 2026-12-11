@@ -91,6 +91,7 @@ users = Table(
     Column("lang", String(4), nullable=False, default="en"),  # language of the last message (en/ta/te/hi)
     Column("muted", Boolean, nullable=False, default=False),  # class alerts off
     Column("bus_stops", String(600), nullable=False, default=""),  # "Porur|Adyar"; "-" = doesn't take the bus
+    Column("lang_pref", String(4), nullable=False, default=""),  # chosen reply language ("" = follow how they type)
 )
 
 roles = Table(  # who can upload: dean / hod / teacher / cr (the owner comes from ADMIN_IDS)
@@ -275,6 +276,7 @@ class Profile:
     lang: str = "en"
     muted: bool = False
     bus_stops: str = ""
+    lang_pref: str = ""
 
     @property
     def stops(self) -> list[str]:
@@ -286,9 +288,9 @@ class Profile:
 
 
 def _profile(row) -> Profile:
-    branch, year, section, student_id, lang, muted, bus_stops = row
+    branch, year, section, student_id, lang, muted, bus_stops, lang_pref = row
     return Profile(branch or "", int(year or 0), section or "", student_id or "", lang or "en", bool(muted),
-                   bus_stops or "")
+                   bus_stops or "", lang_pref or "")
 
 
 def _doc(row) -> Doc:
@@ -499,7 +501,7 @@ class Store:
             c.execute(insert(users).values(user_id=user_id, name=name[:200], username=username[:100]))
             return True
 
-    _PCOLS = ("branch", "year", "section", "student_id", "lang", "muted", "bus_stops")
+    _PCOLS = ("branch", "year", "section", "student_id", "lang", "muted", "bus_stops", "lang_pref")
 
     def profile(self, user_id: int) -> Profile:
         with self.engine.connect() as c:

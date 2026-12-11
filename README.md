@@ -11,7 +11,7 @@ their own exam room, without asking anyone in a group.
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0b0b0c?logo=python&logoColor=C6F432)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-C6F432?labelColor=0b0b0c&logo=telegram)
 ![WhatsApp](https://img.shields.io/badge/WhatsApp-Cloud%20API-C6F432?labelColor=0b0b0c&logo=whatsapp)
-![Tests](https://img.shields.io/badge/tests-201%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-212%20passing-C6F432?labelColor=0b0b0c)
 ![Search](https://img.shields.io/badge/search%20benchmark-29%2F30%20without%20AI-C6F432?labelColor=0b0b0c)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-C6F432?labelColor=0b0b0c)
 
@@ -62,6 +62,13 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
   points + likely exam questions, made once per language and cached).
 - 📥 **Every match:** any word from a file's name lists every file that has it, with *Send all*. One file is sent
   straight away only when it is the only one whose name has all the words.
+- 🗣 **Tenglish, Tanglish, Hinglish:** students mix Telugu/Tamil/Hindi with English in English letters
+  (`IR ante enti`, `dbms notes venum`, `qb bhejo`). The bot detects the mix from the words and replies the same way,
+  never in native script. A 🌐 language setting fixes it per student.
+- 🎤 **Voice questions:** a voice note is written down by Gemini (in English letters), then answered from the notes
+  or turned into a file search. Works on Telegram and WhatsApp.
+- 💬 **Follow-ups:** "inka vivaramga cheppu" / "explain more" right after an answer continues the same topic (the
+  earlier question and answer go to the model, still answering only from the files).
 - 🔥 **Popular this week:** most opened files, counted by different students (one student tapping 10 times = 1).
 - 🤔 **Never a dead end:** if the bot isn't sure, it asks *"Did you mean…?"* with 2–3 choices. If the file truly isn't
   there, it says so and tells the admins.
@@ -194,7 +201,7 @@ python -m campusbot
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                    # 201 tests on SQLite
+pytest                                    # 212 tests on SQLite
 CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
 ```
 

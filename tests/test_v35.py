@@ -99,7 +99,7 @@ def test_ask_answers_from_keywords_even_without_embeddings(settings, store):
     up(b, "CN unit 3 notes #notes", CN_NOTES)
     r = b.ask(STUDENT, "what is information retrieval")[0]
     assert "From your college files" in r.text and "information need" in r.text
-    assert datas(r) == ["d:1"]
+    assert datas(r) == ["d:1", "ax", "al:tel", "al:tal", "al:hil"]  # file, 💬 Explain more, other languages
 
 
 def test_ask_merges_keyword_and_meaning_results(settings, store):
@@ -250,3 +250,5 @@ def test_popular_counts_people_not_taps(settings, store):
     assert labels(r)[0].startswith("🔥3") and labels(r)[1].startswith("🔥1")
     assert [POPULAR, "🔔 Alerts"] in b.keyboard()
     assert "Nothing popular" in Brain(settings, store.__class__("sqlite://"), FakeAI(embed=False)).popular(STUDENT)[0].text
+
+

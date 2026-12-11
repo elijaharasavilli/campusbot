@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .ai import AI
+from .i18n import ai_language
 from .search import STOPWORDS, normalize
 from .store import Doc, Store
 
@@ -43,7 +44,9 @@ QUESTION_WORDS = STOPWORDS | {
 }
 
 ANSWER_PROMPT = """You are a helpful study assistant for college students. Answer the student's question using ONLY
-the numbered passages from their college's uploaded files. Rules:
+the numbered passages from their college's uploaded files. If an earlier question and answer are given, the student
+is asking a follow-up: continue from that answer (more detail, an example, simpler words), still using ONLY the
+passages. Rules:
 - If the passages don't contain the answer, set "answer" to "" and "sources" to [].
 - Never use outside knowledge, never guess dates, rooms, marks or rules.
 - Simple English, at most 120 words. Use short bullet points with "- " when listing topics.
@@ -269,11 +272,14 @@ class AskIndex:
                 break
         return out
 
-    def ask(self, question: str, lang: str = "en", doc_id: int | None = None) -> Answer | None:
-        """None = Ask mode is not available right now (no keys / AI down). doc_id = only this file."""
+    def ask(self, question: str, lang: str = "en", doc_id: int | None = None,
+            history: tuple[str, str] | None = None) -> Answer | None:
+        """None = Ask mode is not available right now (no keys / AI down). doc_id = only this file.
+        history = (earlier question, earlier answer) for a follow-up like "explain more"."""
         if not self.ready:
             return None
-        hits = self.passages(question, 6 if doc_id is not None else 5, doc_id)
+        search_for = f"{history[0]} {question}" if history else question  # a follow-up keeps the topic
+        hits = self.passages(search_for, 6 if doc_id is not None else 5, doc_id)
         if not hits:
             return Answer("", [], found=False)
         related = []
@@ -283,9 +289,9 @@ class AskIndex:
                 related.append(d)
         listing = "\n\n".join(f"[{i + 1}] (file: {self.store.get(d).title if self.store.get(d) else '?'})\n{t}"
                               for i, (d, t, _s) in enumerate(hits))
-        language = {"ta": "Tamil", "te": "Telugu", "hi": "Hindi"}.get(lang, "English")
-        out = self.ai.chat_json(ANSWER_PROMPT + f"\nWrite the answer in {language}.",
-                                f"Question: {question}\n\nPassages:\n{listing}")
+        earlier = (f"Earlier question: {history[0]}\nEarlier answer: {history[1][:1200]}\n\n" if history else "")
+        out = self.ai.chat_json(ANSWER_PROMPT + f"\nWrite the answer in {ai_language(lang)}.",
+                                f"{earlier}Question: {question}\n\nPassages:\n{listing}")
         if out is None:
             return None
         answer = str(out.get("answer") or "").strip()

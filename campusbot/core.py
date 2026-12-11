@@ -16,7 +16,7 @@ from .ai import AI
 from .ask import AskIndex
 from .config import Settings
 from .finder import Finder, find_roll, last_past_seat, local_today, seat_lookup
-from .i18n import LANG_NAMES, detect, t
+from .i18n import LANG_NAMES, ai_language, detect, t
 from .ids import Klass, looks_like_id, parse_class, parse_id
 from .outbox import Outbox
 from .roles import (
@@ -133,6 +133,14 @@ HELP = "ℹ️ Help"
 PROFILE = "🪪 My ID"
 MYBUS = "🚌 My bus"
 POPULAR = "🔥 Popular"
+FOLLOW_WORDS = {  # "explain more" after an answer: continue the same topic
+    "more", "explain", "elaborate", "example", "examples", "detail", "details", "detailed", "simple", "simpler",
+    "simply", "again", "clearly", "inka", "inkaa", "vivaramga", "detailga", "malli", "innum", "vilakkam",
+    "vilakkama", "thirumba", "aur", "samjhao", "phir", "udaharan", "eg"}
+QUESTION_WORDS = {  # a voice note that is a question (not a file search)
+    "what", "why", "how", "explain", "define", "definition", "difference", "meaning", "when", "which", "who",
+    "ante", "enti", "emiti", "ela", "enduku", "enna", "epdi", "eppadi", "yen", "kya", "kaise", "kyu", "kyun",
+    "matlab", "samjhao", "batao", "cheppu", "sollu"}
 CANCEL_WORDS = {"cancel", "stop", "no", "exit", "quit", "ரத்து", "రద్దు", "रद्द"}
 SEND_ALL_MAX = 10  # 📥 Send all: at most this many files at once
 MISS_ALERT_AT = 3  # tell admins when this many searches for the same thing found nothing
@@ -202,6 +210,8 @@ class Brain:
         self.pending_ask: dict[int, tuple[float, int | None]] = {}  # bare /ask or 🤖 Ask this file: next message
         self.pending_upload: dict[str, tuple[int, FileInfo, str, str, bool, float]] = {}  # "save anyway?" uploads
         self._upload_seq = 0
+        # last answer per user: (question, file id, answer, when) for 💬 Explain more and the 🌐 language buttons
+        self.last_ask: dict[int, tuple[str, int | None, str, float]] = {}
         self.bus_lock = threading.Lock()  # album photos arrive in parallel
         self.student_view: set[int] = set()  # admins currently testing as a student
         self._lock = threading.Lock()
@@ -248,11 +258,15 @@ class Brain:
         return sorted(ids)
 
     def lang(self, user: User) -> str:
-        return self.store.profile(user.id).lang or "en"
+        p = self.store.profile(user.id)
+        return p.lang_pref or p.lang or "en"
 
     def _note_lang(self, user: User, text: str) -> str:
-        """Reply in the language of this message (Tamil/Telugu/Hindi script), else keep the last one."""
+        """Reply in the language of this message (Tenglish/Tanglish/Hinglish in English letters, or a native script),
+        else keep the last one. A language the student picked in 🌐 Language always wins."""
         p = self.store.profile(user.id)
+        if p.lang_pref:
+            return p.lang_pref
         found = detect(text)
         if found and found != "en" and found != p.lang:
             self.store.set_profile(user.id, lang=found)
@@ -294,6 +308,12 @@ class Brain:
             rows.append([Button("✏️ Rename", f"a:ren:{d.id}"), Button("🗂 Category", f"a:pick:{d.id}"),
                          Button("🗑 Delete", f"a:del:{d.id}")])
         return rows
+
+    LANG_BUTTONS = {"tel": "Tenglish", "tal": "Tanglish", "hil": "Hinglish", "en": "English"}
+
+    def _lang_row(self, prefix: str, current: str) -> list[Button]:
+        """🌐 the same answer / key points in another language (Telugu first: most of our users)."""
+        return [Button(label, f"{prefix}:{code}") for code, label in self.LANG_BUTTONS.items() if code != current]
 
     def _nav(self, prefix: str, page: int, total: int) -> list[Button]:
         pages = max(1, -(-total // self.s.page_size))
@@ -377,7 +397,25 @@ class Brain:
             return [Text(t("ask_id", lang))]
         cls = Klass(p.branch, p.year, p.section).label if p.branch else "-"
         return [Text(f"🪪 <b>{esc(p.student_id)}</b> · {esc(cls)}\n\n"
-                     "To change it: <code>/myid 24JUCS224</code>")]
+                     "To change it: <code>/myid 24JUCS224</code>", [[Button("🌐 Language", "lm")]])]
+
+    LANG_MENU = [("", "🔄 Auto"), ("en", "English"), ("tel", "Tenglish"), ("tal", "Tanglish"), ("hil", "Hinglish")]
+
+    def language_menu(self, user: User, edit: bool = False) -> list[Reply]:
+        p = self.store.profile(user.id)
+        now = dict(self.LANG_MENU).get(p.lang_pref, "🔄 Auto") if p.lang_pref else "🔄 Auto"
+        rows = [[Button(("✅ " if code == p.lang_pref else "") + label, f"lp:{code or 'auto'}")
+                 for code, label in self.LANG_MENU[i:i + 3]] for i in range(0, len(self.LANG_MENU), 3)]
+        return [Text(t("lang_head", self.lang(user), now=esc(now)), rows, edit=edit)]
+
+    def set_language(self, user: User, code: str) -> list[Reply]:
+        code = "" if code == "auto" else code
+        if code not in dict(self.LANG_MENU):
+            return [Toast(t("expired", self.lang(user)))]
+        self.store.touch_user(user.id, user.name, user.username)
+        self.store.set_profile(user.id, lang_pref=code, **({"lang": code} if code else {}))
+        name = dict(self.LANG_MENU)[code]
+        return [Toast("🌐"), Text(t("lang_saved", self.lang(user), name=esc(name)), edit=True)]
 
     def myseat(self, user: User) -> list[Reply]:
         p = self.store.profile(user.id)
@@ -596,6 +634,9 @@ class Brain:
                 return [Text("OK, the title was not changed.")]
             if time.monotonic() - when < 300:  # only within 5 minutes of pressing Rename
                 return self._rename(doc_id, text)
+        last = self.last_ask.get(user.id)
+        if last and user.id not in self.pending_ask and time.monotonic() - last[3] < 600 and self.is_follow_up(text):
+            return self.follow_up(user, text)
         if user.id in self.pending_ask:
             when, doc_id = self.pending_ask.pop(user.id)
             menu = {c.label for c in self.s.categories} | {MYBUS, LATEST, ALERTS, HELP, PROFILE, POPULAR}
@@ -861,8 +902,25 @@ class Brain:
                     return [Text(t("ask_no_text", lang))]
                 self.pending_ask[user.id] = (time.monotonic(), d.id)
                 return [Toast("🤖"), Text(t("ask_file", lang, title=esc(short(d.title, 60))))]
-            if kind == "kp":
-                return self.key_points(user, int(parts[1]))
+            if kind == "kp":  # kp:12 (my language) or kp:12:te (from the 🌐 buttons)
+                if len(parts) > 2 and parts[2] in self.LANG_BUTTONS:
+                    self.store.set_profile(user.id, lang=parts[2])  # remember the language they picked
+                return self.key_points(user, int(parts[1]), parts[2] if len(parts) > 2 else None)
+            if kind == "al":  # the last /ask answer again, in another language
+                last = self.last_ask.get(user.id)
+                if not last or parts[1] not in self.LANG_BUTTONS:
+                    return [Toast(t("expired", self.lang(user)))]
+                self.store.set_profile(user.id, lang=parts[1])  # remember it for the next replies too
+                return [Toast("🌐"), *self.ask(user, last[0], last[1], parts[1])]
+            if kind == "ax":  # 💬 Explain more
+                if user.id not in self.last_ask:
+                    return [Toast(t("expired", self.lang(user)))]
+                return [Toast("💬"), *self.follow_up(user, "Explain this in more detail with a simple example.",
+                                                    from_button=True)]
+            if kind == "lm":
+                return self.language_menu(user)
+            if kind == "lp":
+                return self.set_language(user, parts[1])
             if kind in ("up", "upx"):
                 return self.pending_upload_button(user, kind, parts[1])
             if kind == "nf":
@@ -1329,9 +1387,22 @@ class Brain:
         return [self._card(d, "✏️ Renamed")]
 
     # ------------------------------------------------------------------ Ask mode
-    def ask(self, user: User, question: str, doc_id: int | None = None) -> list[Reply]:
+    @staticmethod
+    def is_follow_up(text: str) -> bool:
+        words = re.findall(r"[a-z]+", text.lower())
+        return 0 < len(words) <= 8 and any(w in FOLLOW_WORDS for w in words)
+
+    def follow_up(self, user: User, text: str, from_button: bool = False) -> list[Reply]:
+        """'explain more' / 'inka vivaramga cheppu' / 'example?' right after an answer: same topic, more detail.
+        From the 💬 button the text is ours (English), so keep the student's language instead of detecting it."""
+        question, doc_id, answer, _when = self.last_ask[user.id]
+        return self.ask(user, text, doc_id, lang=self.lang(user) if from_button else None, history=(question, answer))
+
+    def ask(self, user: User, question: str, doc_id: int | None = None, lang: str | None = None,
+            history: tuple[str, str] | None = None) -> list[Reply]:
         question = re.sub(r"\s+", " ", question or "").strip()[:300]
-        lang = self._note_lang(user, question) if question else self.lang(user)
+        if lang is None:
+            lang = self._note_lang(user, question) if question else self.lang(user)
         if not self.asker.ready:
             return [Text(t("ask_off", lang))]
         if len(question) < 3:  # a bare /ask: the next message is the question
@@ -1340,14 +1411,43 @@ class Brain:
         if not self.is_admin(user.id) and not self.limiter.allow(user.id):
             return [Text(t("too_many", lang))]
         self.store.touch_user(user.id, user.name, user.username)
-        a = self.asker.ask(question, lang, doc_id)
+        a = self.asker.ask(question, lang, doc_id, history)
         self.store.log_search(user.id, "ask: " + question, len(a.docs) if a else 0)
         if a is None:
             return [Text(t("ask_busy", lang))]
         if not a.found:
             return self._ask_not_found(user, question, a.related, doc_id, lang)
+        topic = f"{history[0]} — {question}" if history else question
+        self.last_ask[user.id] = (topic, doc_id, a.text, time.monotonic())
         rows = [self._doc_button(d) for d in a.docs[:3]]
+        rows.append([Button(t("btn_more", lang), "ax")])
+        rows.append(self._lang_row("al", lang))
         return [Text(f"{t('ask_head', lang)}\n\n{esc(a.text)}\n\n{t('ask_note', lang)}", rows)]
+
+    def voice(self, user: User, data: bytes, mime: str = "audio/ogg") -> list[Reply]:
+        """🎤 A voice note: AI writes down what they said (in English letters), then it's handled like a typed
+        message: a question goes to Ask mode, anything else is a file search (or a follow-up, an ID, 'bus'…)."""
+        lang = self.lang(user)
+        transcribe = getattr(self.ai, "transcribe", None)
+        if not transcribe or not getattr(self.ai, "can_ocr", False):
+            return [Text(t("voice_off", lang))]
+        if not self.is_admin(user.id) and not self.limiter.allow(user.id):
+            return [Text(t("too_many", lang))]
+        heard = transcribe(data, mime)
+        if not heard or len(heard.strip()) < 2:
+            return [Text(t("voice_fail", lang))]
+        heard = heard.strip().strip('"')
+        lang = self._note_lang(user, heard)
+        head = Text(t("heard", lang, text=esc(heard)))
+        words = re.findall(r"[a-z]+", heard.lower())
+        is_question = heard.endswith("?") or any(w in QUESTION_WORDS for w in words) or len(words) >= 7
+        last = self.last_ask.get(user.id)
+        if last and time.monotonic() - last[3] < 600 and self.is_follow_up(heard):
+            return [head, *self.follow_up(user, heard)]
+        if is_question and self.asker.ready and user.id not in self.pending_rename:
+            self.store.log_search(user.id, "voice: " + heard, 1)
+            return [head, *self.ask(user, heard)]
+        return [head, *self.text(user, heard)]
 
     def _ask_not_found(self, user: User, question: str, related: list[Doc], doc_id: int | None,
                        lang: str) -> list[Reply]:
@@ -1374,8 +1474,8 @@ class Brain:
 Use ONLY the given text: no outside facts, no invented numbers or names. Simple words.
 Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
 
-    def key_points(self, user: User, doc_id: int) -> list[Reply]:
-        lang = self.lang(user)
+    def key_points(self, user: User, doc_id: int, lang: str | None = None) -> list[Reply]:
+        lang = lang if lang in self.LANG_BUTTONS else self.lang(user)
         d = self.store.get(doc_id)
         if not d:
             return [Text(t("file_gone", lang))]
@@ -1383,12 +1483,12 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             return [Text(t("ask_no_text", lang))]
         cached = self.store.get_summary(d.id, lang)
         if cached:
-            return [Toast("📝"), Text(cached, [self._doc_button(d)])]
+            return [Toast("📝"), Text(cached, [self._doc_button(d), self._lang_row(f"kp:{d.id}", lang)])]
         if not self.ai.can_chat:
             return [Text(t("ask_off", lang))]
         if not self.is_admin(user.id) and not self.limiter.allow(user.id):
             return [Text(t("too_many", lang))]
-        language = LANG_NAMES.get(lang, "English")
+        language = ai_language(lang)
         body = d.body[:14_000]
         out = self.ai.chat_json(self.KP_PROMPT + f"\nWrite everything in {language}.",
                                 f"File: {d.title}\n\nText:\n{body}")
@@ -1410,7 +1510,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
         parts += ["", t("kp_note", lang)]
         text = "\n".join(parts)
         self.store.set_summary(d.id, lang, text)
-        return [Text(text, [self._doc_button(d)])]
+        return [Text(text, [self._doc_button(d), self._lang_row(f"kp:{d.id}", lang)])]
 
     # ------------------------------------------------------------------ 🔥 popular this week
     def popular(self, user: User) -> list[Reply]:
@@ -1568,7 +1668,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
         want = sorted(x for x in langs if x in LANG_NAMES and x != src)
         if not want or not text.strip():
             return {}
-        names = ", ".join(f'"{x}" ({LANG_NAMES[x]})' for x in want)
+        names = ", ".join(f'"{x}" ({ai_language(x)})' for x in want)
         system = ("You translate short college notices for students in India. Keep names, dates, times, room numbers, "
                   "subject codes and abbreviations like CIA, FN, AN exactly as written. Plain text, no extra words. "
                   f"Reply ONLY with JSON whose keys are {names} and whose values are the translations.")

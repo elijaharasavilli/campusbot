@@ -29,6 +29,13 @@ That's it. The bot now knows your department and year, so you only get alerts me
 - Under every file: **🤖 Ask this file** (questions answered only from that file) and **📝 Key points** (the main
   points and likely exam questions, made by AI from the file).
 - Type any word from a file's name (like `ir`) and you get **every** file with it, plus **📥 Send all**.
+- 🗣 **Type the way you chat:** Tenglish (`IR ante enti`, `cn qb kavali`), Tanglish (`IR na enna`, `dbms notes
+  venum`) or Hinglish (`IR kya hai`, `qb bhejo`). The bot answers the same way, in English letters. Want it fixed?
+  🪪 My ID → **🌐 Language** (or `/lang`): Auto, English, Tenglish, Tanglish or Hinglish.
+- 🎤 **Voice notes:** just send a voice note, like "IR ante enti?" or "CN question bank venum". The bot shows what it
+  heard, then answers the question or sends the file.
+- 💬 **Follow-ups:** right after an answer, type `inka vivaramga cheppu`, `example?` or `explain more` (or tap
+  💬 under the answer) and it continues the same topic.
 - **🔥 Popular** (menu or `/popular`): the files most students opened this week.
 - `/latest`: newest files. `/alerts`: turn class alerts on or off. `/myid 24JUCS224`: change your ID.
 - Got the wrong file? Tap **❌ Wrong file?** and the staff are told.

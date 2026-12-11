@@ -115,7 +115,7 @@ git remote add origin https://github.com/elijaharasavilli/campusbot.git
 git push -u origin main
 ```
 
-GitHub Actions runs 201 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
+GitHub Actions runs 212 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
 Wait for the green tick.
 
 ---
@@ -163,6 +163,7 @@ seat lookup, roles, alerts); with them it gets smarter.
 | Photo / scan reading | Gemini (switches model if one is busy) | once per photo or scanned PDF | a photo of a notice becomes searchable |
 | Ask mode (`/ask`) | Gemini embeddings + Groq/Gemini chat | when a student asks | answers from your notes, with the source file |
 | Key points (📝 under a file) | Groq/Gemini chat | once per file and language, then cached | main points + likely exam questions |
+| Voice notes (🎤) | Gemini (audio) | once per voice note | "IR ante enti?" spoken → written down → answered |
 | Auto-filing uploads | Groq/Gemini chat | upload with no caption | staff just send the file; it gets a title + category |
 | Notice translation | Groq/Gemini chat | one call per `/notice` | each student reads it in Tamil/Telugu/Hindi/English |
 | Bus sheet reading | Gemini (switches model if busy) | once per `#bus` photo | every student gets their own bus row |
