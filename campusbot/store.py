@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -72,6 +73,7 @@ docs = Table(
     Column("audience", String(60), nullable=False, default=""),  # "" = everyone, "dept:CSE", "class:CSE-3-B"
     Column("wa_media_id", String(120), nullable=False, default=""),  # WhatsApp copy of the file (reused ~25 days)
     Column("wa_media_at", DateTime(timezone=True), nullable=True),
+    Column("deleted_at", DateTime(timezone=True), nullable=True),  # when an admin deleted it (/trash keeps 30 days)
 )
 
 users = Table(
@@ -184,6 +186,22 @@ exams = Table(  # exam calendar read from uploaded timetables (one row per exam)
     Column("subject", String(200), nullable=False, default=""),
 )
 
+downloads_log = Table(  # one row per file sent to someone (for 🔥 Popular this week)
+    "downloads_log", meta,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("doc_id", Integer, nullable=False, index=True),
+    Column("user_id", BigInteger, nullable=False, default=0),
+    Column("at", DateTime(timezone=True), nullable=False, default=_now, index=True),
+)
+
+summaries = Table(  # AI "key points" of a file, made once per language and reused
+    "summaries", meta,
+    Column("doc_id", Integer, primary_key=True, autoincrement=False),
+    Column("lang", String(4), primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("at", DateTime(timezone=True), nullable=False, default=_now),
+)
+
 bus_pages = Table(  # each bus-sheet photo an admin posted, as read by AI (waits ~40 s for the rest of the album)
     "bus_pages", meta,
     Column("doc_id", Integer, primary_key=True, autoincrement=False),
@@ -240,6 +258,7 @@ class Doc:
     audience: str = ""
     wa_media_id: str = ""
     wa_media_at: datetime | None = None
+    deleted_at: datetime | None = None
     score: float = field(default=0.0, compare=False)  # filled by search
 
     @property
@@ -280,8 +299,9 @@ def _doc(row) -> Doc:
     d["ocr"] = bool(d.get("ocr") or False)
     d["audience"] = d.get("audience") or ""
     d["wa_media_id"] = d.get("wa_media_id") or ""
-    if d.get("wa_media_at") is not None and d["wa_media_at"].tzinfo is None:
-        d["wa_media_at"] = d["wa_media_at"].replace(tzinfo=UTC)
+    for k in ("wa_media_at", "deleted_at"):
+        if d.get(k) is not None and d[k].tzinfo is None:
+            d[k] = d[k].replace(tzinfo=UTC)
     return Doc(**d)
 
 
@@ -381,15 +401,39 @@ class Store:
     def delete_doc(self, doc_id: int) -> bool:
         with self.engine.begin() as c:
             n = c.execute(update(docs).where(docs.c.id == doc_id, docs.c.deleted.is_(False))
-                          .values(deleted=True)).rowcount
+                          .values(deleted=True, deleted_at=_now())).rowcount
         self.invalidate()
         return n > 0
 
     def restore_doc(self, doc_id: int) -> bool:
         with self.engine.begin() as c:
-            n = c.execute(update(docs).where(docs.c.id == doc_id).values(deleted=False, replaced_by=None)).rowcount
+            n = c.execute(update(docs).where(docs.c.id == doc_id)
+                          .values(deleted=False, replaced_by=None, deleted_at=None)).rowcount
         self.invalidate()
         return n > 0
+
+    def trash(self, days: int = 30, limit: int = 50) -> list[Doc]:
+        """Files an admin deleted in the last `days` days, newest first (not old versions replaced by a new one)."""
+        since = _now() - timedelta(days=days)
+        with self.engine.connect() as c:
+            rows = c.execute(select(docs).where(docs.c.deleted.is_(True), docs.c.replaced_by.is_(None),
+                                                docs.c.deleted_at.is_not(None), docs.c.deleted_at >= since)
+                             .order_by(desc(docs.c.deleted_at)).limit(limit)).all()
+        return [_doc(r) for r in rows]
+
+    def find_similar(self, file_name: str, size: int, body: str, kind: str) -> tuple[Doc, str] | None:
+        """A live file that is very likely the same document uploaded again under a different Telegram id:
+        same file name and size (real files only, 10 KB+), or exactly the same text inside (300+ characters)."""
+        if kind == "photo":
+            return None
+        name = (file_name or "").strip().lower()
+        text_ = re.sub(r"\s+", " ", body or "").strip()
+        for d in self.all_docs():
+            if name and size >= 10_000 and d.size == size and (d.file_name or "").strip().lower() == name:
+                return d, "same name and size"
+            if len(text_) >= 300 and re.sub(r"\s+", " ", d.body or "").strip() == text_:
+                return d, "same text inside"
+        return None
 
     def replace_doc(self, old_id: int, new_id: int) -> None:
         with self.engine.begin() as c:
@@ -400,9 +444,23 @@ class Store:
         with self.engine.connect() as c:
             return c.execute(select(docs.c.id).where(docs.c.replaced_by == doc_id)).first() is not None
 
-    def count_download(self, doc_id: int) -> None:
+    def count_download(self, doc_id: int, user_id: int = 0) -> None:
         with self.engine.begin() as c:
             c.execute(update(docs).where(docs.c.id == doc_id).values(downloads=docs.c.downloads + 1))
+            c.execute(insert(downloads_log).values(doc_id=doc_id, user_id=user_id, at=_now()))
+
+    def popular(self, days: int = 7, limit: int = 10) -> list[tuple[Doc, int]]:
+        """Most wanted files lately: counted by different people (one student tapping 10 times counts once)."""
+        since = _now() - timedelta(days=days)
+        with self.engine.connect() as c:
+            rows = c.execute(select(downloads_log.c.doc_id, downloads_log.c.user_id)
+                             .where(downloads_log.c.at >= since)).all()
+        people: dict[int, set[int]] = {}
+        for doc_id, uid in rows:
+            people.setdefault(doc_id, set()).add(uid)
+        live = {d.id: d for d in self.all_docs()}
+        ranked = sorted(((live[i], len(u)) for i, u in people.items() if i in live), key=lambda x: (-x[1], -x[0].id))
+        return ranked[:limit]
 
     def all_docs(self, max_age: float = 300.0) -> list[Doc]:
         """Live documents, newest first. Cached in memory; refreshed after any change or every few minutes."""
@@ -674,6 +732,17 @@ class Store:
     def chunked_doc_ids(self, model: str) -> set[int]:
         with self.engine.connect() as c:
             return {r[0] for r in c.execute(select(chunks.c.doc_id).where(chunks.c.model == model).distinct())}
+
+    # ------------------------------------------------------------------ key points (AI summary of a file)
+    def get_summary(self, doc_id: int, lang: str) -> str | None:
+        with self.engine.connect() as c:
+            return c.execute(select(summaries.c.text).where(summaries.c.doc_id == doc_id,
+                                                            summaries.c.lang == lang)).scalar()
+
+    def set_summary(self, doc_id: int, lang: str, text_: str) -> None:
+        with self.engine.begin() as c:
+            c.execute(delete(summaries).where(summaries.c.doc_id == doc_id, summaries.c.lang == lang))
+            c.execute(insert(summaries).values(doc_id=doc_id, lang=lang, text=text_, at=_now()))
 
     # ------------------------------------------------------------------ search log & stats
     def log_search(self, user_id: int, query: str, results: int) -> None:

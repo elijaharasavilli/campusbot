@@ -67,7 +67,8 @@ def test_similar_files_give_a_list(settings, store):
     up(b, "DBMS unit 2 notes #notes")
     r = b.text(STUDENT, "dbms notes")[0]
     assert isinstance(r, Text) and "2</b> file(s)" in r.text
-    assert all(btn.data.startswith("r:") for row in r.buttons for btn in row)
+    assert all(btn.data.startswith("r:") for row in r.buttons[:-1] for btn in row)
+    assert [b.data for b in r.buttons[-1]] == ["sa"] and "Send all (2)" in r.buttons[-1][0].label
 
 
 def test_partial_match_becomes_did_you_mean_without_ai(settings, store):

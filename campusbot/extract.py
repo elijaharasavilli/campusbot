@@ -9,8 +9,8 @@ import zipfile
 
 log = logging.getLogger(__name__)
 
-MAX_CHARS = 80_000  # a big seating plan (500+ students) needs room
-MAX_PAGES = 40
+MAX_CHARS = 150_000  # a big seating plan (500+ students) or a whole unit of course material
+MAX_PAGES = 150
 
 
 def _clean(text: str) -> str:

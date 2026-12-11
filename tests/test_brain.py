@@ -63,9 +63,9 @@ def test_search_paging_and_logging(brain, upload):
         upload(f"DBMS unit {i + 1} notes #notes")
     r = brain.text(STUDENT, "dbms notes")[0]
     assert r.text.startswith("🔎 <b>7</b> file(s)") and "page 1/3" in r.text
-    assert [b.data for b in r.buttons[-1]] == ["s:1"]
+    assert [b.data for b in r.buttons[-2]] == ["s:1"] and [b.data for b in r.buttons[-1]] == ["sa"]
     p2 = brain.button(STUDENT, "s:1")[0]
-    assert p2.edit and "page 2/3" in p2.text and [b.data for b in p2.buttons[-1]] == ["s:0", "s:2"]
+    assert p2.edit and "page 2/3" in p2.text and [b.data for b in p2.buttons[-2]] == ["s:0", "s:2"]
     assert brain.button(User(77), "s:1")[0].text.startswith("That search expired")
     none = brain.text(STUDENT, "quantum physics")[0]
     assert "isn't uploaded yet" in none.text
@@ -117,7 +117,10 @@ def test_rename_flow_delete_undo_and_commands(brain, upload):
     assert "Send the new title" in brain.button(ADMIN, "a:ren:1")[0].text
     r = brain.text(ADMIN, "Compiler Design Unit 2 notes")[0]
     assert "Renamed" in r.text and brain.store.get(1).title == "Compiler Design Unit 2 notes"
-    d = brain.button(ADMIN, "a:del:1")[0]
+    ask = brain.button(ADMIN, "a:del:1")[0]  # asks first
+    assert "Delete <b>" in ask.text and brain.store.get(1) is not None
+    assert [b.data for b in ask.buttons[0]] == ["a:delok:1", "a:delno:1"]
+    d = brain.button(ADMIN, "a:delok:1")[1]
     assert "Deleted" in d.text and brain.store.get(1) is None
     assert brain.text(STUDENT, "compiler")[0].text.startswith("😕")
     brain.button(ADMIN, "a:undo:1")

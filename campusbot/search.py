@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from rapidfuzz import fuzz
 
@@ -144,6 +144,7 @@ class Ranked:
     full: list[Doc]
     partial: list[Doc]
     max_score: float  # score a perfect title match would get
+    named: set[int] = field(default_factory=set)  # full matches where every word is in the name/tags, not just inside
 
     @property
     def top(self) -> Doc | None:
@@ -250,12 +251,15 @@ class Searcher:
             return Ranked([], [], 0.0)
         full: list[tuple[float, Doc]] = []
         partial: list[tuple[float, Doc]] = []
+        named: set[int] = set()
         for rank, e in enumerate(self._index(docs)):
-            total, missing = 0.0, 0
+            total, missing, in_name = 0.0, 0, True
             for alts in groups:
                 best = max(self._score_alt(e, a) * (1.0 if i == 0 else 0.9) for i, a in enumerate(alts))
                 if best == 0:
                     missing += 1
+                if best < 2.5:  # 1.5 = found only in the text inside the file
+                    in_name = False
                 total += best
             if total == 0:
                 continue
@@ -264,6 +268,8 @@ class Searcher:
             fit = profile_fit(e.doc, profile, self.branches)
             total += 0.8 if fit > 0 else -1.5 if fit < 0 else 0.0  # the student's own branch/year first
             (full if missing == 0 else partial).append((total, e.doc))
+            if missing == 0 and in_name:
+                named.add(e.doc.id)
         out = []
         for pool in (full, partial):
             pool.sort(key=lambda x: -x[0])
@@ -272,7 +278,7 @@ class Searcher:
                 d.score = round(score, 2)
                 docs_out.append(d)
             out.append(docs_out)
-        return Ranked(out[0], [d for d in out[1] if d.score >= 4.0], 6.0 * len(groups))
+        return Ranked(out[0], [d for d in out[1] if d.score >= 4.0], 6.0 * len(groups), named)
 
     def search(self, docs: list[Doc], query: str, limit: int = 50, aliases: dict[str, str] | None = None,
                profile=None) -> list[Doc]:

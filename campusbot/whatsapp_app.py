@@ -50,7 +50,7 @@ MAX_TG_DOWNLOAD = 20 * 1024 * 1024
 GREETINGS = {"hi", "hii", "hiii", "hello", "hey", "helo", "start", "menu", "/start", "/menu", "vanakkam", "namaste",
              "namaskaram", "hai"}
 COMMANDS = {"start", "help", "adminhelp", "latest", "alerts", "subscribe", "find", "myid", "myseat", "myexams", "mybus", "bus", "ask",
-            "profile",
+            "profile", "popular",
             "mute", "unmute"}
 NO_WA = {"reindex"}  # Telegram-only admin tools
 
@@ -146,10 +146,13 @@ class WhatsAppBot:
                 "action": {"button": "Choose", "sections": [{"title": "Options", "rows": rows}]}}
 
     async def send_menu(self, uid: int, text: str, keyboard: list[list[str]]) -> None:
-        """WhatsApp has no fixed keyboard: show the menu as a list (Latest, Alerts, My ID, Help + categories)."""
+        """WhatsApp has no fixed keyboard: show the menu as a list (Latest, Popular, Alerts, My ID, Help + categories)."""
+        from .core import ALERTS, HELP, LATEST, MYBUS, POPULAR, PROFILE
+
         labels = [x for row in keyboard for x in row]
-        first = labels[-4:] + labels[:6]
-        choices = [Button(x, "kb:" + x) for x in first[:10]]
+        fixed = [x for x in (LATEST, POPULAR, ALERTS, PROFILE, HELP) if x in labels]
+        cats = [x for x in labels if x not in fixed and x != MYBUS]  # "bus" is typed on WhatsApp
+        choices = [Button(x, "kb:" + x) for x in (fixed + cats)[:10]]
         body = _chunks(html_to_wa(text), 1000)
         for part in body[:-1]:
             await self._post({"to": wa_phone(uid), "type": "text", "text": {"body": part, "preview_url": False}})
@@ -329,6 +332,8 @@ class WhatsAppBot:
             return await asyncio.to_thread(b.ask, user, arg)
         if name == "profile":
             return await asyncio.to_thread(b.profile_menu, user)
+        if name == "popular":
+            return await asyncio.to_thread(b.popular, user)
         if name in ("mute", "unmute"):
             return await asyncio.to_thread(b.mute, user, name == "mute")
         if name in NO_WA:
@@ -377,7 +382,7 @@ class WhatsAppBot:
         if (is_image or is_pdf) and len(body.strip()) < 80 and self.brain.ai.can_ocr:
             text = await asyncio.to_thread(self.brain.ai.ocr, data, "application/pdf" if is_pdf else "image/jpeg")
             if text:
-                return text[:30_000], True
+                return text[:100_000], True
         return body, False
 
     # ---------------------------------------------------------------- replies

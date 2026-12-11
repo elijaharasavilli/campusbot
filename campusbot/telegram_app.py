@@ -51,7 +51,7 @@ TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md")
 ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "setcat", "broadcast",
                   "addadmin", "removeadmin", "admins", "alias", "unalias", "aliases", "forget", "aistatus",
                   "studentview", "invite", "setrole", "removerole", "team", "notice", "deptcode", "exams", "sections",
-                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs", "nobus"]
+                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs", "nobus", "trash", "autohide"]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -393,7 +393,7 @@ class TelegramBot:
             mime = "application/pdf" if is_pdf else (info.mime if info.mime.startswith("image/") else "image/jpeg")
             text = await asyncio.to_thread(self.brain.ai.ocr, data, mime)
             if text:
-                return text[:30_000], True
+                return text[:100_000], True
         return body, False
 
     async def on_file(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -473,6 +473,9 @@ class TelegramBot:
             except TelegramError:
                 pass
         await self.render(update, context, await asyncio.to_thread(self.brain.ask, user_of(update), q))
+
+    async def on_popular(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await self.render(update, context, await asyncio.to_thread(self.brain.popular, user_of(update)))
 
     async def on_myid(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         arg = " ".join(context.args or [])
@@ -593,6 +596,7 @@ class TelegramBot:
         cmds = [BotCommand("start", "Menu"), BotCommand("latest", "Newest files"),
                 BotCommand("myseat", "My exam seat"), BotCommand("myexams", "My coming exams"),
                 BotCommand("mybus", "My bus today"), BotCommand("ask", "Ask a question about the notes"),
+                BotCommand("popular", "Popular files this week"),
                 BotCommand("alerts", "Class alerts on/off"), BotCommand("myid", "My ID number"),
                 BotCommand("find", "Search: /find cn qb"), BotCommand("help", "How to use")]
         try:
@@ -631,6 +635,7 @@ class TelegramBot:
         app.add_handler(CommandHandler("myexams", self.on_myexams))
         app.add_handler(CommandHandler(["mybus", "bus"], self.on_mybus))
         app.add_handler(CommandHandler("ask", self.on_ask))
+        app.add_handler(CommandHandler("popular", self.on_popular))
         app.add_handler(CommandHandler("reindex", self.on_reindex))
         app.add_handler(CommandHandler(ADMIN_COMMANDS, self.on_admin_command))
         app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO,

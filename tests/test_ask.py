@@ -56,7 +56,7 @@ def test_ask_when_ai_is_off_or_busy(settings, store):
     down.upload(ADMIN, make_file("cn3.pdf"), "CN unit 3 notes #notes", NOTES)
     down.after_upload(1)
     assert "AI is busy" in down.ask(STUDENT, "what is the network layer?")[0].text
-    assert "Ask about your notes" in down.ask(STUDENT, "hi")[0].text
+    assert "Type your question now" in down.ask(STUDENT, "")[0].text  # bare /ask: the next message is the question
 
 
 def test_backfill_indexes_old_files(settings, store):

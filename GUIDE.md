@@ -24,7 +24,12 @@ That's it. The bot now knows your department and year, so you only get alerts me
   of the list as a picture**. Type `bus` (or tap 🚌 My bus) any time. Not a bus student? Tap 🚶.
 - `/myexams`: your coming exams (and your seat for each, once the plan is out). Every evening before an exam
   you get a reminder by yourself, at 7 PM.
-- `/ask what are the topics in CN unit 3?`: answers only from uploaded notes, with the source file.
+- `/ask what are the topics in CN unit 3?`: answers only from uploaded notes, with the source file. Or send just
+  `/ask` and type the question in your next message. No answer? It shows the files that may have it.
+- Under every file: **🤖 Ask this file** (questions answered only from that file) and **📝 Key points** (the main
+  points and likely exam questions, made by AI from the file).
+- Type any word from a file's name (like `ir`) and you get **every** file with it, plus **📥 Send all**.
+- **🔥 Popular** (menu or `/popular`): the files most students opened this week.
 - `/latest`: newest files. `/alerts`: turn class alerts on or off. `/myid 24JUCS224`: change your ID.
 - Got the wrong file? Tap **❌ Wrong file?** and the staff are told.
 
@@ -98,7 +103,14 @@ You can only change files of your own class/department, or your own uploads.
 
 ---
 
+**Files (v3.5):** open any file (search or menu) and use ✏️ Rename · 🗂 Category · 🗑 Delete under it. Delete asks
+"are you sure?" first, and `/trash` brings back anything deleted in the last 30 days. Sending a file that's already
+saved (same name and size, or same text) asks before making a copy.
+
 ## 👑 Owner and dean only
+
+- `/autohide 60`: timetables, circulars and seating plans older than 60 days leave search (they stay in the menu,
+  and a search that finds nothing newer still shows them as older files). `/autohide off` turns it off.
 
 - `/deptcode CS CSE, AIDS ADS, AIML AML`: what the letters in student IDs mean (many at once is fine; students
   who joined earlier are moved to the right department automatically).

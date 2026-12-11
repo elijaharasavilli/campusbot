@@ -7,8 +7,9 @@
   layer 4  an LLM looks at the top candidates (only when 1-3 are not confident)
 
 Outcomes:
-  exact      one clear winner: the file is sent straight away (with a 'see all results' button)
-  list       several good matches: a list to pick from
+  exact      one clear winner: the only file with every word in its NAME is sent straight away
+             (files that only have the words inside them come with a 'see N more' button)
+  list       two or more files have every word in their name: all of them, with a 'Send all' button
   maybe      not sure: "Did you mean...?" with 2-3 choices
   none       nothing: "not uploaded yet", logged for admins
 """
@@ -35,6 +36,8 @@ EXACT_MARGIN = 3.0  # top must beat the second by this much to be sent straight 
 SEM_SURE = 0.72  # cosine similarity that counts as a clear meaning match
 SEM_MIN = 0.45  # below this a file is not a candidate at all
 SEM_GAP = 0.05
+AUTO_HIDE = ("tt", "circular", "seating")  # dated files: after N days they leave search (still in the menu)
+AUTO_HIDE_DAYS = 60
 
 
 @dataclass
@@ -43,6 +46,7 @@ class Found:
     docs: list[Doc] = field(default_factory=list)
     layer: int = 0
     note: str = ""  # e.g. "Showing results for 'computer design question bank'"
+    older: bool = False  # nothing current matched; these are old timetables/circulars/seating plans
 
 
 # --------------------------------------------------------------------------- seating lookup
@@ -266,6 +270,7 @@ class Finder:
         self.semantic = SemanticIndex(store, ai, settings.categories)
         self._aliases: dict[str, str] = {}
         self._learned: dict[str, list[int]] = {}
+        self._hide_days = AUTO_HIDE_DAYS
         self._cache_version = -1
 
     # cached admin aliases + learned picks (refresh when the database changes)
@@ -273,7 +278,53 @@ class Finder:
         if self._cache_version != self.store.version:
             self._aliases = {normalize(k): v for k, v in self.store.aliases().items()}
             self._learned = self.store.learned()
+            try:
+                self._hide_days = int(self.store.get_setting("autohide_days", AUTO_HIDE_DAYS) or 0)
+            except (TypeError, ValueError):
+                self._hide_days = AUTO_HIDE_DAYS
             self._cache_version = self.store.version
+
+    @property
+    def hide_days(self) -> int:
+        self._refresh()
+        return self._hide_days
+
+    def is_old(self, d: Doc, now: datetime | None = None) -> bool:
+        """Timetables, circulars and seating plans older than the auto-hide limit leave search (0 = never)."""
+        if not self._hide_days or d.category not in AUTO_HIDE or d.created_at is None:
+            return False
+        now = now or datetime.now(d.created_at.tzinfo)
+        return (now - d.created_at).days > self._hide_days
+
+    def _split(self) -> tuple[list[Doc], list[Doc]]:
+        """(current files, auto-hidden old files). Cached, so the search index isn't rebuilt on every search."""
+        everything = self.store.all_docs()
+        key = (id(everything), self._hide_days, date.today())
+        if getattr(self, "_split_key", None) != key:
+            now = datetime.now(everything[0].created_at.tzinfo) if everything and everything[0].created_at else None
+            self._split_cache = ([d for d in everything if not self.is_old(d, now)],
+                                 [d for d in everything if self.is_old(d, now)])
+            self._old_searcher = Searcher(self.s.categories, self.s.branches)
+            self._split_key = key
+        return self._split_cache
+
+    @staticmethod
+    def decide(r) -> tuple[str, list[Doc]]:
+        """exact = send one file now; list = show all. A file is sent straight away only when it is the one file
+        whose NAME (title, file name or tags) has every word; two or more such files always give the full list."""
+        named = [d for d in r.full if d.id in r.named]
+        rest = [d for d in r.full if d.id not in r.named]
+        if len(named) == 1:
+            return "exact", named + rest
+        if len(named) >= 2:
+            return "list", named + rest
+        if len(r.full) == 1:
+            return "exact", r.full  # the only file that has the words (inside it)
+        top = r.full[0]
+        second = r.full[1].score if len(r.full) > 1 else 0.0
+        if r.strength(top) >= EXACT_STRENGTH and top.score - second >= EXACT_MARGIN:
+            return "exact", r.full
+        return "list", r.full
 
     @property
     def aliases(self) -> dict[str, str]:
@@ -282,8 +333,8 @@ class Finder:
 
     def find(self, query: str, profile: Profile | None = None, use_ai: bool = True) -> Found:
         self._refresh()
-        docs = self.store.all_docs()
-        if not docs:
+        docs, old = self._split()
+        if not docs and not old:
             return Found("none")
         qn = normalize(query)
 
@@ -293,13 +344,16 @@ class Finder:
             return Found("exact" if len(pinned) == 1 else "list", pinned, 0)
 
         # layers 1-2: aliases + fuzzy words
-        r = self.lexical.rank(docs, query, self._aliases, profile)
-        if r.full:
-            top = r.full[0]
-            second = r.full[1].score if len(r.full) > 1 else 0.0
-            if len(r.full) == 1 or (r.strength(top) >= EXACT_STRENGTH and top.score - second >= EXACT_MARGIN):
-                return Found("exact", r.full, 2)  # the only file that has every word, or a clear winner
-            return Found("list", r.full, 2)
+        r = self.lexical.rank(docs, query, self._aliases, profile) if docs else None
+        if r and r.full:
+            kind, found = self.decide(r)
+            return Found(kind, found, 2)
+        if old:  # nothing current: an old timetable / circular / seating plan may be what they mean
+            ro = self._old_searcher.rank(old, query, self._aliases, profile)
+            if ro.full:
+                return Found("list", ro.full, 2, older=True)
+        if r is None:
+            return Found("none")
 
         if not use_ai or not self.ai.enabled:
             if r.partial:

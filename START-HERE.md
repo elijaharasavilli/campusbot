@@ -115,7 +115,7 @@ git remote add origin https://github.com/elijaharasavilli/campusbot.git
 git push -u origin main
 ```
 
-GitHub Actions runs 187 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
+GitHub Actions runs 201 tests on SQLite and again on Postgres (including chaos tests of the AI layer with ChaosLLM).
 Wait for the green tick.
 
 ---
@@ -162,10 +162,14 @@ seat lookup, roles, alerts); with them it gets smarter.
 | Search rescue (layer 4) | Groq first (about 1 s), Gemini backup | only when layers 0-3 aren't sure | typos and Tanglish still find the file |
 | Photo / scan reading | Gemini (switches model if one is busy) | once per photo or scanned PDF | a photo of a notice becomes searchable |
 | Ask mode (`/ask`) | Gemini embeddings + Groq/Gemini chat | when a student asks | answers from your notes, with the source file |
+| Key points (📝 under a file) | Groq/Gemini chat | once per file and language, then cached | main points + likely exam questions |
 | Auto-filing uploads | Groq/Gemini chat | upload with no caption | staff just send the file; it gets a title + category |
 | Notice translation | Groq/Gemini chat | one call per `/notice` | each student reads it in Tamil/Telugu/Hindi/English |
 | Bus sheet reading | Gemini (switches model if busy) | once per `#bus` photo | every student gets their own bus row |
 | Exam calendar | Groq/Gemini chat (plain line reader as backup) | once per exam timetable upload | `/myexams` and the 7 PM reminders know every exam date |
+
+Ask mode finds passages with keywords first (no AI needed) and adds Gemini meaning search when the key is set,
+so `/ask` still works if embeddings are slow or used up; only writing the answer needs Groq or Gemini chat.
 
 Safety: every AI call has a time limit and a per-minute budget, failures never crash the bot (it falls back to
 the non-AI way), and `/aistatus` tests each model live. Seat lookups never use AI: they read the PDF directly,

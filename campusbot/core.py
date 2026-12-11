@@ -132,6 +132,9 @@ ALERTS = "🔔 Alerts"
 HELP = "ℹ️ Help"
 PROFILE = "🪪 My ID"
 MYBUS = "🚌 My bus"
+POPULAR = "🔥 Popular"
+CANCEL_WORDS = {"cancel", "stop", "no", "exit", "quit", "ரத்து", "రద్దు", "रद्द"}
+SEND_ALL_MAX = 10  # 📥 Send all: at most this many files at once
 MISS_ALERT_AT = 3  # tell admins when this many searches for the same thing found nothing
 
 
@@ -180,7 +183,7 @@ def split_commands(text: str) -> list[tuple[str, str]]:
     return [(n, a.strip()) for n, a in out if n]
 
 
-TOP_ONLY = {"broadcast", "stats", "aistatus", "reindex", "jobs"}  # whole-college tools: owner and dean
+TOP_ONLY = {"broadcast", "stats", "aistatus", "reindex", "jobs", "autohide"}  # whole-college tools: owner and dean
 SEARCH_TOOLS = {"alias", "unalias", "forget"}  # change search for everyone: owner, dean, HOD
 
 
@@ -196,6 +199,9 @@ class Brain:
         self.last_query: OrderedDict[int, str] = OrderedDict()  # per user, for paging and learning
         self.pending_rename: dict[int, tuple[int, float]] = {}  # admin id -> (doc id, when) waiting for a title
         self.pending_bus: dict[int, float] = {}  # user id -> when we asked for their bus stop
+        self.pending_ask: dict[int, tuple[float, int | None]] = {}  # bare /ask or 🤖 Ask this file: next message
+        self.pending_upload: dict[str, tuple[int, FileInfo, str, str, bool, float]] = {}  # "save anyway?" uploads
+        self._upload_seq = 0
         self.bus_lock = threading.Lock()  # album photos arrive in parallel
         self.student_view: set[int] = set()  # admins currently testing as a student
         self._lock = threading.Lock()
@@ -261,8 +267,8 @@ class Brain:
         labels = [c.label for c in self.s.categories if c.key != "bus"]
         rows = [labels[i:i + 2] for i in range(0, len(labels), 2)]
         rows.append([MYBUS, LATEST])
-        rows.append([ALERTS, PROFILE])
-        rows.append([HELP])
+        rows.append([POPULAR, ALERTS])
+        rows.append([PROFILE, HELP])
         return rows
 
     def caption(self, d: Doc) -> str:
@@ -276,6 +282,18 @@ class Brain:
 
     def _doc_button(self, d: Doc, prefix: str = "d") -> list[Button]:
         return [Button(f"{self.s.category(d.category).emoji} {short(d.title)}", f"{prefix}:{d.id}")]
+
+    def _file_buttons(self, user: User, d: Doc) -> list[list[Button]]:
+        """🤖 Ask this file / 📝 Key points (files with readable text, when AI chat is on) and the admin row."""
+        rows: list[list[Button]] = []
+        lang = self.lang(user)
+        if d.body and len(d.body) >= 200 and self.asker.ready:
+            rows.append([Button(t("btn_askfile", lang), f"aq:{d.id}"), Button(t("btn_kp", lang), f"kp:{d.id}")])
+        r = self.role(user.id)
+        if r and can_manage(r, d.audience, d.uploaded_by, user.id):
+            rows.append([Button("✏️ Rename", f"a:ren:{d.id}"), Button("🗂 Category", f"a:pick:{d.id}"),
+                         Button("🗑 Delete", f"a:del:{d.id}")])
+        return rows
 
     def _nav(self, prefix: str, page: int, total: int) -> list[Button]:
         pages = max(1, -(-total // self.s.page_size))
@@ -550,13 +568,16 @@ class Brain:
             "<code>/invite cr 3rd year CSE-B</code> (send them the link)",
             "<code>/setrole 24JUCS224 cr 3rd year CSE-B</code> · <code>/removerole 24JUCS224</code> · /team",
             "",
-            "🗂 <b>Files:</b> /recent · /rename 12 New title · /setcat 12 qb · /delete 12 · /restore 12",
+            "🗂 <b>Files:</b> open any file and use ✏️ 🗂 🗑 under it · /recent · /trash (undo deletes, 30 days) · "
+            "/rename 12 New title · /setcat 12 qb · /delete 12 · /restore 12",
+            "♻️ Uploading a file that's already saved asks before making a copy.",
             "🕳 /missing: what students searched for and didn't find",
         ]
         if r.name in ("owner", "dean", "hod"):
             lines.append("🔤 <b>Search:</b> /alias cd computer design · /aliases · /forget cd qb")
         if r.name in ("owner", "dean"):
             lines += ["🕒 /jobs: evening exam reminders, Monday report, nightly backup (run now or change times)",
+                      "📦 /autohide 60: timetables, circulars and seating plans leave search after 60 days (/autohide off)",
                       "⚙️ <b>College:</b> /deptcode AD ADS · /exams CIA 1, CIA 2, Semester · /sections A B C D",
                       "/stats · /broadcast message · /aistatus · /reindex"]
         lines.append("🎒 /studentview: see the bot as a student does")
@@ -575,6 +596,15 @@ class Brain:
                 return [Text("OK, the title was not changed.")]
             if time.monotonic() - when < 300:  # only within 5 minutes of pressing Rename
                 return self._rename(doc_id, text)
+        if user.id in self.pending_ask:
+            when, doc_id = self.pending_ask.pop(user.id)
+            menu = {c.label for c in self.s.categories} | {MYBUS, LATEST, ALERTS, HELP, PROFILE, POPULAR}
+            if text.strip().lower() in CANCEL_WORDS:
+                return [Text(t("cancelled", self.lang(user)))]
+            if time.monotonic() - when < 600 and text not in menu:  # the question they were asked to type
+                return self.ask(user, text, doc_id)
+        if text == POPULAR:
+            return self.popular(user)
         if text == MYBUS or bus.norm(text) in bus.BUS_WORDS or text.strip().lower() in bus.BUS_WORDS:
             self.pending_bus.pop(user.id, None)
             return self.mybus(user)
@@ -629,13 +659,14 @@ class Brain:
 
         if found.kind == "exact" and not force_list and not edit:
             d = found.docs[0]
-            self.store.count_download(d.id)
+            self.store.count_download(d.id, user.id)
             more = len(found.docs) - 1
             buttons = [[Button(t("not_this", lang, n=more) if more else t("wrong_file", lang),
                                "all:0" if more else f"wf:{d.id}")]]
             link = self.share_link(d)
             if link:
                 buttons.append([Button(t("share", lang), url=f"https://t.me/share/url?url={link}")])
+            buttons += self._file_buttons(user, d)
             return [SendDoc(d, self.caption(d), buttons)]
 
         if found.kind == "maybe" and not force_list:
@@ -647,6 +678,8 @@ class Brain:
         docs = found.docs
         items, page, pages = self._page(docs, page)
         head = t("results", lang, n=len(docs), q=esc(query))
+        if found.older:
+            head += "\n" + t("older", lang, days=self.finder.hide_days)
         if found.note:
             head += f"\n<i>{esc(found.note)}</i>"
         if pages > 1:
@@ -655,7 +688,25 @@ class Brain:
         nav = self._nav("s", page, len(docs))
         if nav:
             rows.append(nav)
+        if len(docs) > 1:
+            label = t("send_all", lang, n=len(docs)) if len(docs) <= SEND_ALL_MAX else t("send_first", lang, n=SEND_ALL_MAX)
+            rows.append([Button(label, "sa")])
         return [Text(head + "\n" + t("tap_file", lang), rows, edit=edit)]
+
+    def send_all(self, user: User) -> list[Reply]:
+        """📥 Send all: every file of the last search (at most SEND_ALL_MAX), one after another."""
+        q = self.last_query.get(user.id)
+        if not q:
+            return [Toast(t("expired", self.lang(user)))]
+        found = self.finder.find(q, self._profile(user), use_ai=False)
+        docs = found.docs[:SEND_ALL_MAX] if found.kind in ("list", "exact") else []
+        if not docs:
+            return [Toast(t("expired", self.lang(user)))]
+        out: list[Reply] = [Toast(f"📥 {len(docs)}")]
+        for d in docs:
+            self.store.count_download(d.id, user.id)
+            out.append(SendDoc(d, self.caption(d)))
+        return out
 
     def _not_found(self, query: str, lang: str = "en") -> list[Reply]:
         replies: list[Reply] = [Text(t("not_found", lang, q=esc(query)))]
@@ -765,17 +816,14 @@ class Brain:
         d = self.store.latest_version(doc_id)
         if not d:
             return [Text(t("file_gone", lang))]
-        self.store.count_download(d.id)
+        self.store.count_download(d.id, user.id)
         buttons = []
         link = self.share_link(d)
         row = [Button(t("wrong_file", lang), f"wf:{d.id}")]
         if link:
             row.insert(0, Button(t("share", lang), url=f"https://t.me/share/url?url={link}"))
         buttons.append(row)
-        r = self.role(user.id)
-        if r and can_manage(r, d.audience, d.uploaded_by, user.id):
-            buttons.append([Button("✏️ Rename", f"a:ren:{d.id}"), Button("🗂 Category", f"a:pick:{d.id}"),
-                            Button("🗑 Delete", f"a:del:{d.id}")])
+        buttons += self._file_buttons(user, d)
         caption = self.caption(d)
         if d.id != doc_id:
             caption = t("newest_version", lang) + "\n" + caption
@@ -802,6 +850,21 @@ class Brain:
                                                             f"<b>{esc(d.title)}</b> (3 students picked it). "
                                                             "/aliases to review."))
                 return out
+            if kind == "sa":
+                return self.send_all(user)
+            if kind == "aq":  # 🤖 Ask this file: the next message is a question about it
+                d = self.store.get(int(parts[1]))
+                lang = self.lang(user)
+                if not d:
+                    return [Text(t("file_gone", lang))]
+                if not d.body:
+                    return [Text(t("ask_no_text", lang))]
+                self.pending_ask[user.id] = (time.monotonic(), d.id)
+                return [Toast("🤖"), Text(t("ask_file", lang, title=esc(short(d.title, 60))))]
+            if kind == "kp":
+                return self.key_points(user, int(parts[1]))
+            if kind in ("up", "upx"):
+                return self.pending_upload_button(user, kind, parts[1])
             if kind == "nf":
                 q = self.last_query.get(user.id, "")
                 if q:
@@ -919,13 +982,24 @@ class Brain:
             rows = [[Button(c.label, f"a:cat:{doc_id}:{c.key}") for c in self.s.categories[i:i + 2]]
                     for i in range(0, len(self.s.categories), 2)]
             return [Text(f"Pick a category for <b>{esc(d.title)}</b>:", rows)]
-        if action == "del":
+        if action == "del":  # ask first: a wrong tap shouldn't remove a file students need
+            if d.deleted:
+                return [Toast("Already deleted.")]
+            return [Text(f"🗑 Delete <b>{esc(d.title)}</b> (#{d.id})?\nStudents won't find it any more. "
+                         "You can bring it back from /trash for 30 days.",
+                         [[Button("🗑 Yes, delete", f"a:delok:{doc_id}"), Button("✖️ Keep it", f"a:delno:{doc_id}")]])]
+        if action == "delno":
+            return [Toast("Kept"), Text(f"👍 Kept <b>{esc(d.title)}</b>.", edit=True)]
+        if action == "delok":
             self.store.delete_doc(doc_id)
-            return [Text(f"🗑 Deleted <b>{esc(d.title)}</b> (#{d.id}).",
-                         [[Button("↩️ Undo", f"a:undo:{doc_id}")]], edit=True)]
+            return [Toast("🗑 Deleted"), Text(f"🗑 Deleted <b>{esc(d.title)}</b> (#{d.id}). It stays in /trash for 30 days.",
+                                             [[Button("↩️ Undo", f"a:undo:{doc_id}")]], edit=True)]
         if action == "undo":
             self.store.restore_doc(doc_id)
-            return [Toast("Restored"), self._card(self.store.get(doc_id), "↩️ Restored", edit=True)]
+            fresh = self.store.get(doc_id)
+            if fresh:
+                self.finder.index_new(fresh)
+            return [Toast("Restored"), self._card(fresh, "↩️ Restored", edit=True)]
         if action == "ren":
             self.pending_rename[user.id] = (doc_id, time.monotonic())
             return [Text(f"✏️ Send the new title for <b>{esc(d.title)}</b> (#{d.id}), or send <code>cancel</code>.")]
@@ -988,16 +1062,30 @@ class Brain:
 
     # ------------------------------------------------------------------ uploads (admins)
     def upload(self, user: User, f: FileInfo, caption: str, body: str = "", ocr: bool = False,
-               data: bytes | None = None) -> list[Reply]:
+               data: bytes | None = None, force: bool = False) -> list[Reply]:
         r = self.role(user.id)
         if not r:
             return [Text(t("only_admins", self.lang(user)))]
         dup = self.store.find_duplicate(f.file_unique_id)
         if dup:
             return [self._card(dup, "♻️ Already saved")]
+        original_caption = caption
         audience, caption = self._audience_from_caption(r, caption)
         if bus.looks_like_sheet(caption, body):
             return self._bus_upload(user, f, caption, data, audience)
+        if not force:  # the same document uploaded again from another phone/forward: ask before saving a copy
+            similar = self.store.find_similar(f.file_name, f.size, body, f.kind)
+            if similar:
+                old, why = similar
+                self._upload_seq += 1
+                token = f"{self._upload_seq:x}"
+                now = time.monotonic()
+                self.pending_upload = {k: v for k, v in self.pending_upload.items() if now - v[5] < 3600}
+                self.pending_upload[token] = (user.id, f, original_caption, body, ocr, now)
+                return [Text(f"♻️ This looks like a file that's already saved ({why}):\n<b>{esc(old.title)}</b> "
+                             f"(#{old.id}, {esc(old.date)})\n\nSave this one too?",
+                             [[Button("📄 Open the saved one", f"d:{old.id}")],
+                              [Button("➕ Save anyway", f"up:{token}"), Button("✖️ Don't save", f"upx:{token}")]])]
         title, cat, tags = parse_caption(caption, f.file_name, self.s.categories)
         if f.kind == "photo" and not caption.strip():
             title = f"Photo {time.strftime('%d %b %Y %H:%M')}"
@@ -1036,6 +1124,19 @@ class Brain:
         if notes:
             note += "\n" + "\n".join(notes)
         return [self._card(d, note, picker=cat is None or bool(ai_note))]
+
+    def pending_upload_button(self, user: User, kind: str, token: str) -> list[Reply]:
+        item = self.pending_upload.pop(token, None)
+        if not item or item[0] != user.id:
+            return [Toast("That upload expired. Send the file again.")]
+        _uid, f, caption, body, ocr, _when = item
+        if kind == "upx":
+            return [Toast("Not saved"), Text("👍 Not saved. The file that's already there stays as it is.", edit=True)]
+        out = self.upload(user, f, caption, body, ocr, force=True)
+        saved = self.store.find_duplicate(f.file_unique_id)
+        if saved:  # the chat adapter only indexes uploads it saved itself, so index this one here
+            threading.Thread(target=self.after_upload, args=(saved.id,), daemon=True).start()
+        return [Toast("Saved"), *out]
 
     def _audience_from_caption(self, r: Role, caption: str) -> tuple[str, str]:
         """Default audience comes from the uploader's role. #all (dean/owner/HOD) and #dept (HOD/teacher) widen it;
@@ -1228,24 +1329,98 @@ class Brain:
         return [self._card(d, "✏️ Renamed")]
 
     # ------------------------------------------------------------------ Ask mode
-    def ask(self, user: User, question: str) -> list[Reply]:
+    def ask(self, user: User, question: str, doc_id: int | None = None) -> list[Reply]:
         question = re.sub(r"\s+", " ", question or "").strip()[:300]
         lang = self._note_lang(user, question) if question else self.lang(user)
-        if len(question) < 5:
-            return [Text(t("ask_intro", lang))]
         if not self.asker.ready:
             return [Text(t("ask_off", lang))]
+        if len(question) < 3:  # a bare /ask: the next message is the question
+            self.pending_ask[user.id] = (time.monotonic(), doc_id)
+            return [Text(t("ask_now", lang))]
         if not self.is_admin(user.id) and not self.limiter.allow(user.id):
             return [Text(t("too_many", lang))]
         self.store.touch_user(user.id, user.name, user.username)
-        a = self.asker.ask(question, lang)
+        a = self.asker.ask(question, lang, doc_id)
         self.store.log_search(user.id, "ask: " + question, len(a.docs) if a else 0)
         if a is None:
             return [Text(t("ask_busy", lang))]
         if not a.found:
-            return [Text(t("ask_none", lang))]
+            return self._ask_not_found(user, question, a.related, doc_id, lang)
         rows = [self._doc_button(d) for d in a.docs[:3]]
         return [Text(f"{t('ask_head', lang)}\n\n{esc(a.text)}\n\n{t('ask_note', lang)}", rows)]
+
+    def _ask_not_found(self, user: User, question: str, related: list[Doc], doc_id: int | None,
+                       lang: str) -> list[Reply]:
+        """No answer: never a dead end. Offer the files that may have it (passages that came close, or files whose
+        name matches the question), and tell admins why Ask mode may be missing things."""
+        if doc_id is None and not related:
+            r = self.finder.lexical.rank(self.store.all_docs(), question, self.finder.aliases, self._profile(user))
+            related = (r.full or r.partial)[:3]
+        text = t("ask_none", lang)
+        rows = [self._doc_button(d) for d in related[:3] if d.id != doc_id]
+        if rows:
+            text += "\n\n" + t("ask_maybe", lang)
+        if self.is_admin(user.id):
+            with_text, meaning, only_kw = self.asker.status()
+            total = self.store.count_in()
+            text += (f"\n\n🛠 <i>Admin: {with_text} of {total} file(s) have readable text for Ask mode"
+                     + (f" ({only_kw} still waiting for AI meaning search)" if only_kw and self.ai.can_embed else "")
+                     + ". Scans with no text: /reindex reads them with AI.</i>")
+        return [Text(text, rows)]
+
+    KP_PROMPT = """You help college students revise. From the file text below, write:
+- "points": 5 to 8 short key points (one line each) covering the main topics,
+- "questions": 3 to 5 exam questions a teacher would likely ask from this text.
+Use ONLY the given text: no outside facts, no invented numbers or names. Simple words.
+Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
+
+    def key_points(self, user: User, doc_id: int) -> list[Reply]:
+        lang = self.lang(user)
+        d = self.store.get(doc_id)
+        if not d:
+            return [Text(t("file_gone", lang))]
+        if not d.body or len(d.body) < 200:
+            return [Text(t("ask_no_text", lang))]
+        cached = self.store.get_summary(d.id, lang)
+        if cached:
+            return [Toast("📝"), Text(cached, [self._doc_button(d)])]
+        if not self.ai.can_chat:
+            return [Text(t("ask_off", lang))]
+        if not self.is_admin(user.id) and not self.limiter.allow(user.id):
+            return [Text(t("too_many", lang))]
+        language = LANG_NAMES.get(lang, "English")
+        body = d.body[:14_000]
+        out = self.ai.chat_json(self.KP_PROMPT + f"\nWrite everything in {language}.",
+                                f"File: {d.title}\n\nText:\n{body}")
+        if not out:
+            return [Text(t("ask_busy", lang))]
+
+        def lines(key: str, n: int) -> list[str]:
+            items = out.get(key) or []
+            if not isinstance(items, list):
+                return []
+            return [short(str(x).strip(" -•*"), 200) for x in items if str(x).strip(" -•*")][:n]
+
+        points, qs = lines("points", 8), lines("questions", 5)
+        if not points:
+            return [Text(t("ask_busy", lang))]
+        parts = [t("kp_head", lang, title=esc(short(d.title, 60))), "", *(f"• {esc(x)}" for x in points)]
+        if qs:
+            parts += ["", t("kp_qs", lang), *(f"{i}. {esc(x)}" for i, x in enumerate(qs, 1))]
+        parts += ["", t("kp_note", lang)]
+        text = "\n".join(parts)
+        self.store.set_summary(d.id, lang, text)
+        return [Text(text, [self._doc_button(d)])]
+
+    # ------------------------------------------------------------------ 🔥 popular this week
+    def popular(self, user: User) -> list[Reply]:
+        lang = self.lang(user)
+        items = self.store.popular(days=7, limit=10)
+        if not items:
+            return [Text(t("popular_none", lang))]
+        rows = [[Button(f"🔥{n} · {self.s.category(d.category).emoji} {short(d.title, 40)}", f"d:{d.id}")]
+                for d, n in items]
+        return [Text(t("popular_head", lang), rows)]
 
     # ------------------------------------------------------------------ roles: invites and assignments
     def _parse_role_args(self, actor: Role, text: str) -> tuple[str, Klass | None, str]:
@@ -1525,6 +1700,27 @@ class Brain:
                 return [Text("🎉 No failed searches yet.")]
             body = "\n".join(f"{n}× <code>{esc(q)}</code>" for q, n in rows)
             return [Text(f"🕳 <b>Searches that found nothing</b> (upload these, or teach a short form with /alias)\n\n{body}")]
+        if name == "trash":
+            r = self.role(user.id)
+            items = [d for d in self.store.trash(30) if can_manage(r, d.audience, d.uploaded_by, user.id)]
+            if not items:
+                return [Text("🗑 The trash is empty (files deleted in the last 30 days show here).")]
+            rows = [[Button(f"↩️ #{d.id} {short(d.title, 36)}", f"a:undo:{d.id}")] for d in items[:20]]
+            return [Text(f"🗑 <b>Deleted in the last 30 days</b> ({len(items)}). Tap one to bring it back.", rows)]
+        if name == "autohide":
+            arg_l = arg.lower()
+            if arg_l in ("off", "0", "never"):
+                self.store.set_setting("autohide_days", 0)
+                return [Text("✅ Auto-hide is off: old timetables, circulars and seating plans stay in search.")]
+            if arg_l.isdigit() and 7 <= int(arg_l) <= 3650:
+                self.store.set_setting("autohide_days", int(arg_l))
+                return [Text(f"✅ Timetables, circulars and seating plans older than <b>{int(arg_l)} days</b> now "
+                             "leave search. They stay in the menu, and a search that finds nothing newer still "
+                             "shows them as older files.")]
+            days = self.finder.hide_days
+            now = f"after <b>{days} days</b>" if days else "<b>off</b>"
+            return [Text(f"📦 Auto-hide is {now}.\nUsage: <code>/autohide 90</code> (days, 7 or more) · "
+                         "<code>/autohide off</code>")]
         if name == "recent":
             docs = self.store.latest(limit=10)
             if not docs:

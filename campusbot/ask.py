@@ -1,6 +1,11 @@
 """Ask mode: a student asks a question; we find the most relevant passages in the uploaded files and an LLM
 answers ONLY from those passages, citing which files it used.
 
+Finding passages uses two searches together (hybrid retrieval):
+  * keywords (BM25): exact words like "information retrieval" or "BCNF" always count, and it needs no AI
+  * meaning (Gemini embeddings): finds passages that say the same thing in other words or another language
+Their two rankings are merged with reciprocal rank fusion, so a passage that both agree on comes first.
+
 Safety rules:
   * no passages found -> we say so (no answer from the model's own memory)
   * the model must reply with JSON naming the passages it used; answers that cite nothing are discarded
@@ -10,13 +15,16 @@ Safety rules:
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from .ai import AI
+from .search import STOPWORDS, normalize
 from .store import Doc, Store
 
 log = logging.getLogger(__name__)
@@ -24,8 +32,15 @@ log = logging.getLogger(__name__)
 CHUNK_DIM = 256  # small vectors: thousands of passages stay light in memory
 CHUNK_CHARS = 700
 CHUNK_OVERLAP = 120
-MAX_CHUNKS_PER_DOC = 60
+MAX_CHUNKS_PER_DOC = 150  # about 100,000 characters: a whole unit's course material
 MIN_SIM = 0.35
+RRF_K = 60  # reciprocal rank fusion constant (the usual value)
+QUESTION_WORDS = STOPWORDS | {
+    "how", "why", "when", "which", "who", "whom", "whose", "explain", "define", "definition", "meaning", "does",
+    "do", "did", "are", "was", "were", "be", "been", "about", "tell", "list", "and", "or", "from", "this", "that",
+    "it", "its", "by", "as", "at", "there", "their", "these", "those", "between", "into", "of", "means", "mean",
+    "briefly", "short", "note", "notes", "answer", "question", "questions", "detail", "details", "describe",
+}
 
 ANSWER_PROMPT = """You are a helpful study assistant for college students. Answer the student's question using ONLY
 the numbered passages from their college's uploaded files. Rules:
@@ -58,11 +73,80 @@ def split_text(text: str, size: int = CHUNK_CHARS, overlap: int = CHUNK_OVERLAP)
     return out
 
 
+def terms(text: str) -> list[str]:
+    """Content words of a question or passage (lowercase, unit/sem spellings unified, filler words dropped)."""
+    return [w for w in normalize(text).split() if w not in QUESTION_WORDS and (len(w) > 1 or w.isdigit())]
+
+
+class KeywordIndex:
+    """BM25 over the same passages Ask mode uses. Rebuilt only for files that changed (cheap)."""
+
+    K1, B = 1.5, 0.75
+
+    def __init__(self) -> None:
+        self._per_doc: dict[int, tuple[tuple, list[tuple[str, Counter, int]]]] = {}
+        self._flat: list[tuple[int, str, Counter, int]] = []
+        self._df: Counter = Counter()
+        self._avg = 1.0
+
+    @staticmethod
+    def _sig(d: Doc) -> tuple:
+        return (d.title, len(d.body or ""), (d.body or "")[:64], (d.body or "")[-64:])
+
+    def build(self, docs: list[Doc]) -> None:
+        fresh: dict[int, tuple[tuple, list[tuple[str, Counter, int]]]] = {}
+        for d in docs:
+            if not d.body:
+                continue
+            sig = self._sig(d)
+            old = self._per_doc.get(d.id)
+            if old and old[0] == sig:
+                fresh[d.id] = old
+                continue
+            pieces = []
+            for text in split_text(f"{d.title}\n{d.body}"):
+                words = terms(text)
+                pieces.append((text, Counter(words), max(1, len(words))))
+            fresh[d.id] = (sig, pieces)
+        self._per_doc = fresh
+        self._flat = [(doc_id, text, tf, n) for doc_id, (_sig, pieces) in fresh.items() for text, tf, n in pieces]
+        self._df = Counter()
+        for _d, _t, tf, _n in self._flat:
+            self._df.update(tf.keys())
+        self._avg = (sum(n for *_x, n in self._flat) / len(self._flat)) if self._flat else 1.0
+
+    def search(self, question: str, k: int = 20, doc_id: int | None = None) -> list[tuple[int, str, float]]:
+        q = list(dict.fromkeys(terms(question)))
+        if not q or not self._flat:
+            return []
+        n_all = len(self._flat)
+        idf = {w: math.log(1 + (n_all - self._df[w] + 0.5) / (self._df[w] + 0.5)) for w in q if self._df[w]}
+        if not idf:
+            return []
+        need = max(1, math.ceil(len(idf) / 2))  # at least half of the (known) question words must appear
+        phrase = " ".join(q)
+        out = []
+        for d, text, tf, n in self._flat:
+            if doc_id is not None and d != doc_id:
+                continue
+            hit = [w for w in idf if tf[w]]
+            if len(hit) < need:
+                continue
+            score = sum(idf[w] * tf[w] * (self.K1 + 1) / (tf[w] + self.K1 * (1 - self.B + self.B * n / self._avg))
+                        for w in hit)
+            if len(q) > 1 and phrase in normalize(text):
+                score *= 1.5  # the exact phrase ("information retrieval") is a strong sign
+            out.append((d, text, score))
+        out.sort(key=lambda x: -x[2])
+        return out[:k]
+
+
 @dataclass
 class Answer:
     text: str
     docs: list[Doc] = field(default_factory=list)
     found: bool = True
+    related: list[Doc] = field(default_factory=list)  # files that may have the answer (shown when not found)
 
 
 class AskIndex:
@@ -73,6 +157,8 @@ class AskIndex:
         self._docs: list[int] = []
         self._texts: list[str] = []
         self._mat: np.ndarray | None = None
+        self.keywords = KeywordIndex()
+        self._kw_for = -1
 
     @property
     def model(self) -> str:
@@ -80,7 +166,23 @@ class AskIndex:
 
     @property
     def ready(self) -> bool:
-        return self.ai.can_embed and self.ai.can_chat
+        """Answering needs a chat model. Meaning search is a bonus: keywords work without embeddings."""
+        return self.ai.can_chat
+
+    def _keyword_index(self) -> KeywordIndex:
+        version = self.store.version
+        with self._lock:
+            if self._kw_for != version:
+                self.keywords.build(self.store.all_docs())
+                self._kw_for = version
+            return self.keywords
+
+    def status(self) -> tuple[int, int, int]:
+        """(files with text, files with meaning-search passages, files with only keyword search)"""
+        with_text = [d for d in self.store.all_docs() if d.body]
+        done = self.store.chunked_doc_ids(self.model) if self.ai.can_embed else set()
+        meaning = sum(1 for d in with_text if d.id in done)
+        return len(with_text), meaning, len(with_text) - meaning
 
     def index_doc(self, d: Doc) -> int:
         if not self.ai.can_embed:
@@ -130,7 +232,9 @@ class AskIndex:
             self._docs, self._texts, self._mat, self._built_for = docs, texts, mat, version
         return docs, texts, mat
 
-    def passages(self, question: str, k: int = 5) -> list[tuple[int, str, float]]:
+    def _meaning(self, question: str, k: int, doc_id: int | None) -> list[tuple[int, str, float]]:
+        if not self.ai.can_embed:
+            return []
         docs, texts, mat = self._matrix()
         if mat is None:
             return []
@@ -138,27 +242,45 @@ class AskIndex:
         if not q:
             return []
         sims = mat @ np.asarray(q[0], dtype=np.float32)
-        order = np.argsort(-sims)[: k * 3]
-        out, per_doc = [], {}
-        for i in order:
+        out = []
+        for i in np.argsort(-sims):
             s = float(sims[i])
-            if s < MIN_SIM:
+            if s < MIN_SIM or len(out) >= k:
                 break
-            if per_doc.get(docs[i], 0) >= 2:  # at most 2 passages per file, so answers can cite several files
+            if doc_id is None or docs[i] == doc_id:
+                out.append((docs[i], texts[i], s))
+        return out
+
+    def passages(self, question: str, k: int = 5, doc_id: int | None = None) -> list[tuple[int, str, float]]:
+        """Best passages from keyword + meaning search merged (reciprocal rank fusion).
+        At most 2 per file (so answers can cite several files), unless we only look at one file."""
+        fused: dict[tuple[int, str], float] = {}
+        for ranked in (self._keyword_index().search(question, k * 4, doc_id), self._meaning(question, k * 4, doc_id)):
+            for rank, (d, text, _s) in enumerate(ranked):
+                fused[(d, text)] = fused.get((d, text), 0.0) + 1.0 / (RRF_K + rank + 1)
+        cap = k if doc_id is not None else 2
+        out, per_doc = [], {}
+        for (d, text), score in sorted(fused.items(), key=lambda x: -x[1]):
+            if per_doc.get(d, 0) >= cap:
                 continue
-            per_doc[docs[i]] = per_doc.get(docs[i], 0) + 1
-            out.append((docs[i], texts[i], s))
+            per_doc[d] = per_doc.get(d, 0) + 1
+            out.append((d, text, round(score, 4)))
             if len(out) >= k:
                 break
         return out
 
-    def ask(self, question: str, lang: str = "en") -> Answer | None:
-        """None = Ask mode is not available right now (no keys / AI down)."""
+    def ask(self, question: str, lang: str = "en", doc_id: int | None = None) -> Answer | None:
+        """None = Ask mode is not available right now (no keys / AI down). doc_id = only this file."""
         if not self.ready:
             return None
-        hits = self.passages(question)
+        hits = self.passages(question, 6 if doc_id is not None else 5, doc_id)
         if not hits:
             return Answer("", [], found=False)
+        related = []
+        for d_id in dict.fromkeys(h[0] for h in hits):
+            d = self.store.get(d_id)
+            if d:
+                related.append(d)
         listing = "\n\n".join(f"[{i + 1}] (file: {self.store.get(d).title if self.store.get(d) else '?'})\n{t}"
                               for i, (d, t, _s) in enumerate(hits))
         language = {"ta": "Tamil", "te": "Telugu", "hi": "Hindi"}.get(lang, "English")
@@ -176,7 +298,7 @@ class AskIndex:
             if 1 <= n <= len(hits) and n not in nums:
                 nums.append(n)
         if not answer or not nums:
-            return Answer("", [], found=False)
+            return Answer("", [], found=False, related=related[:3])
         seen, docs = set(), []
         for n in nums:
             d = self.store.get(hits[n - 1][0])
