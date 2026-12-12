@@ -67,21 +67,25 @@ def ai_language(lang: str) -> str:
     style = ("written ONLY in English letters, exactly the way college students chat every day: keep technical terms "
              "and subject words in English, and write all the other words (the connecting words, verbs, explanations) "
              "in {lang}. Every sentence and every bullet must read like a daily chat, never a plain English sentence. "
-             "Never use {script} script. Example: '{example}'")
+             "Never use {script} script. Use only {lang} words for the non-technical part, even when the question was "
+             "written with words from another Indian language ({avoid}). Example: '{example}'")
     return {
         "ta": "Tamil", "te": "Telugu", "hi": "Hindi",
         "tel": "Tenglish (Telugu mixed with English), " + style.format(
-            lang="Telugu", script="Telugu",
+            lang="Telugu", script="Telugu", avoid="no Tamil words like 'na', 'enna', 'panna'; no Hindi words like "
+            "'matlab', 'hai'",
             example="IR ante information retrieval. Pedda document collections lo nundi manaki kavalsina information "
                     "ni vethiki istundi. Data retrieval lo exact match untundi, kani IR lo relevance batti ranking "
                     "chestaru."),
         "tal": "Tanglish (Tamil mixed with English), " + style.format(
-            lang="Tamil", script="Tamil",
+            lang="Tamil", script="Tamil", avoid="say 'na' or 'enna na' for 'means', never Telugu words like 'ante', "
+            "'cheyyadam', 'undi', 'enti'; no Hindi words like 'matlab', 'hai'",
             example="IR na information retrieval. Periya document collections la irundhu namakku venumna information "
                     "ah thedi kudukum. Data retrieval la exact match irukkum, aana IR la relevance vechu ranking "
                     "pannuvanga."),
         "hil": "Hinglish (Hindi mixed with English), " + style.format(
-            lang="Hindi", script="Devanagari",
+            lang="Hindi", script="Devanagari", avoid="say 'matlab' or 'yaani' for 'means', never Telugu words like "
+            "'ante', 'undi' or Tamil words like 'na', 'enna'",
             example="IR matlab information retrieval. Bade document collections mein se jo information chahiye woh "
                     "dhundh ke deta hai. Data retrieval mein exact match hota hai, lekin IR mein relevance ke hisaab "
                     "se ranking hoti hai."),
@@ -291,7 +295,9 @@ T: dict[str, dict[str, str]] = {
     "help": {
         "en": "<b>How to use</b>\n🔎 Type what you need: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
               "Any language is fine.\n🪑 Type your ID to find your exam seat (/myseat).\n📅 /myexams your coming exams.\n🚌 /mybus today's bus (type <code>bus</code>).\n🤖 /ask a question about the notes.\n"
-              "🆕 /latest newest files · 🔔 /alerts class alerts on/off · 🪪 /myid change your ID",
+              "🆕 /latest newest files · 🔔 /alerts class alerts on/off · 🪪 /myid change your ID\n"
+              "⭐ /myfiles your saved files (tap ⭐ Save under any file) · 🔁 type <code>cn repeated questions</code> "
+              "for questions that came again and again in previous papers",
         "ta": "<b>பயன்படுத்தும் முறை</b>\n🔎 தேவையானதைத் தட்டச்சு செய்யுங்கள்: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
               "எந்த மொழியும் பரவாயில்லை.\n🪑 தேர்வு இருக்கைக்கு உங்கள் ID-ஐ அனுப்புங்கள் (/myseat).\n📅 /myexams உங்கள் வரும் தேர்வுகள்.\n🚌 /mybus இன்றைய பஸ் (<code>bus</code> என தட்டச்சு).\n🤖 /ask குறிப்புகளைப் பற்றி கேளுங்கள்.\n"
               "🆕 /latest புதிய கோப்புகள் · 🔔 /alerts அறிவிப்புகள் · 🪪 /myid ID மாற்ற",
@@ -400,3 +406,27 @@ def t(key: str, lang: str = "en", **kw) -> str:
         return text.format(**kw)
     except (KeyError, IndexError):
         return text
+
+
+T.update({  # ---- v4: many colleges
+    "join_first": {
+        "en": "👋 Welcome to <b>CampusBot</b>!\n\nTo start, join your college: tap the join link your college "
+              "shared, scan its QR poster, or type the join code (e.g. <code>join ABCD2345</code>).\n\n"
+              "No code yet? Ask your CR or class teacher.",
+        "tel": "👋 <b>CampusBot</b> ki welcome!\n\nStart cheyyadaniki mee college lo join avvandi: mee college pampina "
+               "join link tap cheyandi, QR poster scan cheyandi, leda join code type cheyandi (e.g. <code>join ABCD2345</code>)."
+               "\n\nCode ledha? Mee CR ni leda class teacher ni adagandi.",
+        "tal": "👋 <b>CampusBot</b> ku welcome!\n\nStart panna unga college la join pannunga: unga college anupuna join "
+               "link ah tap pannunga, QR poster ah scan pannunga, illana join code type pannunga (e.g. <code>join ABCD2345</code>)."
+               "\n\nCode illaya? Unga CR kitta illana class teacher kitta kelunga.",
+        "hil": "👋 <b>CampusBot</b> mein welcome!\n\nShuru karne ke liye apne college mein join karo: college ka bheja join "
+               "link tap karo, QR poster scan karo, ya join code type karo (e.g. <code>join ABCD2345</code>).\n\n"
+               "Code nahi hai? Apne CR ya class teacher se pucho.",
+    },
+    "ai_limit": {
+        "en": "🧠 Today's AI limit for your college is used up. Search still works. Try tomorrow.",
+        "tel": "🧠 Ee roju mee college AI limit aipoyindi. Search inka work avutundi. Repu try cheyandi.",
+        "tal": "🧠 Inniku unga college oda AI limit mudinjiduchu. Search innum work aagum. Naalaiku try pannunga.",
+        "hil": "🧠 Aaj aapke college ki AI limit khatam ho gayi. Search abhi bhi chalega. Kal try karo.",
+    },
+})

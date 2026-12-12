@@ -12,7 +12,7 @@ from campusbot.core import PersonalNotify, RunJob
 from campusbot.store import LOCAL_TZ
 
 TODAY = date(2026, 12, 2)
-TT = """JEPPIAAR UNIVERSITY - END SEMESTER EXAMINATIONS NOV/DEC 2026
+TT = """SAMPLE UNIVERSITY - END SEMESTER EXAMINATIONS NOV/DEC 2026
 III YEAR CSE
 03.12.2026 FN  CS3591 Computer Networks
 05.12.2026 AN  CS3501 Compiler Design
@@ -212,7 +212,7 @@ def test_scheduler_tick(brain, monkeypatch):
     tb.first_tick = 0
     ran = []
 
-    async def fake_run(bot, job):
+    async def fake_run(bot, job, brain=None):
         ran.append(job.name)
     tb.run_job = fake_run
     monkeypatch.setattr(jobs, "now_local", lambda: at(date(2026, 12, 7), 19, 10))

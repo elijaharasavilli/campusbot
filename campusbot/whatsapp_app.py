@@ -35,6 +35,7 @@ from .core import (
     Reply,
     RunJob,
     SendDoc,
+    SendPhoto,
     Text,
     Toast,
     User,
@@ -185,6 +186,16 @@ class WhatsAppBot:
         await asyncio.to_thread(self.brain.store.update_doc, doc.id, wa_media_id=mid, wa_media_at=datetime.now(UTC))
         return mid
 
+    async def send_image(self, uid: int, data: bytes, caption: str, name: str = "image.png") -> None:
+        """A picture the bot made (the QR join poster)."""
+        r = await self.http.post(f"{self.cfg.api_base}/{self.cfg.phone_number_id}/media", headers=self._auth,
+                                 data={"messaging_product": "whatsapp", "type": "image/png"},
+                                 files={"file": (name, data, "image/png")})
+        if r.status_code >= 400:
+            raise WhatsAppError(r.status_code, r.text[:200])
+        await self._post({"to": wa_phone(uid), "type": "image",
+                          "image": {"id": r.json()["id"], "caption": _cut(html_to_wa(caption), 1000)}})
+
     async def send_doc(self, uid: int, doc, caption: str) -> None:
         mid = await self.media_id(doc)
         cap = _cut(html_to_wa(caption), 1000)
@@ -304,8 +315,10 @@ class WhatsAppBot:
                 out += await self.command(user, name, rest)
             return out
         out = await asyncio.to_thread(b.text, user, text)
-        if new:  # first message ever: welcome first, then the answer
-            out = (await asyncio.to_thread(b.start, user, ""))[:1] + out
+        if new:  # first message ever: welcome first, then the answer (unless the answer is that same welcome)
+            hello = (await asyncio.to_thread(b.start, user, ""))[:1]
+            if not (out and hello and getattr(out[0], "text", None) == getattr(hello[0], "text", "")):
+                out = hello + out
         return out
 
     async def command(self, user: User, name: str, arg: str) -> list[Reply]:
@@ -426,6 +439,8 @@ class WhatsAppBot:
                         link = self.brain.share_link(r.doc)
                         await self.send_text(user.id, f"⚠️ I couldn't send <b>{r.doc.title}</b> here "
                                              f"(files over 20 MB only work on Telegram)." + (f"\n{link}" if link else ""))
+                elif isinstance(r, SendPhoto):
+                    await self.send_image(user.id, r.data, r.caption, r.file_name)
                 elif isinstance(r, RunJob):
                     await self.send_text(user.id, "💾 Backups are sent from the Telegram bot: use "
                                                   "<code>/jobs run backup</code> there.")

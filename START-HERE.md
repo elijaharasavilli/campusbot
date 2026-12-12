@@ -1,4 +1,4 @@
-# START HERE: CampusBot v3 on your laptop, then on the cloud (+ WhatsApp)
+# START HERE: CampusBot v4 on your laptop, then on the cloud (+ WhatsApp)
 
 Total time: about 20 minutes for Telegram, plus about 40 minutes for WhatsApp (Part E, optional). Everything is free.
 
@@ -42,7 +42,7 @@ In Notepad, fill in the following, then save and close:
 ```
 TELEGRAM_BOT_TOKEN=123456789:AAF...your token...
 ADMIN_IDS=your id number
-COLLEGE_NAME=Your College Name
+COLLEGE_NAME=Your College Name   (only the first college's name; rename any college later with /renamecollege)
 GEMINI_API_KEY=your Gemini key
 GROQ_API_KEY=your Groq key
 ```
@@ -133,7 +133,7 @@ Wait for the green tick.
    - `TELEGRAM_BOT_TOKEN`: your token
    - `ADMIN_IDS`: your ID
    - `DATABASE_URL`: the Neon string
-   - `COLLEGE_NAME`: your college
+   - `COLLEGE_NAME`: the first college's name (more colleges are added inside the bot with /addcollege)
    - `GEMINI_API_KEY` and `GROQ_API_KEY`: your AI keys
    - the five `WHATSAPP_…` / `STORAGE_CHAT_ID` values: leave empty for now (Part E)
 4. Click **Apply** and wait for "Live".
@@ -181,7 +181,7 @@ so they're instant and can't be "hallucinated".
 The bot does three things by itself (India time). `/jobs` shows them; `/jobs run backup` runs one now.
 
 - **7 PM:** every student with an exam or a seat tomorrow gets a reminder in their language.
-- **Monday 9 AM:** each HOD, the dean and you get the weekly report.
+- **Monday 9 AM:** each HOD and college admin gets the weekly report for their part of the college.
 - **2:30 PM (college days):** if the day's bus sheet (`#bus` photos) isn't posted yet, admins get a reminder.
 - **5 PM:** the day before a public holiday, admins are asked whether college is closed.
 - **2 AM:** a backup of the whole database is sent to your private storage channel (`STORAGE_CHAT_ID`, the same
@@ -205,14 +205,17 @@ Do this in Telegram as the owner. Full details for staff are in **GUIDE.md** (se
    `/deptcode CS CSE` · `/deptcode AD ADS` · `/deptcode AM AML` … (use the real letters printed on ID cards).
 2. **Sections:** `/sections A B C D` (the buttons students tap after sending their ID).
 3. **Exams:** `/exams CIA 1, CIA 2, Semester`.
-4. **The team, top down:**
-   - `/invite dean` → send the link to the dean.
-   - The dean (or you) `/invite hod CSE`, `/invite hod ADS`, …
-   - Each HOD `/invite teacher 3rd year CSE-B` for their class teachers.
-   - Each class teacher `/invite cr 3rd year CSE-B` for their class reps.
-   Invite links work once and expire after 7 days. On WhatsApp, people send `join CODE` instead of opening the link.
-5. **Students:** share the bot link (`t.me/your_bot`) and, if you set up WhatsApp, the WhatsApp number.
-   They send their ID once. That's all.
+4. **The team, top down** (`/invite` asks the person's name, then their title, branch or class, then makes the link):
+   - You: `/invite` → 🎓 College admin → their name → their title (Dean, Principal…). Send them the link.
+   - The college admin: `/invite` → 🏛 HOD → name → branch (CSE, ADS…).
+   - Each HOD: `/invite` → 👩‍🏫 Class teacher → name → year → section.
+   - Each class teacher: `/invite` → 🙋 CR → name.
+   Staff links work once and expire after 7 days. On WhatsApp, people send `join CODE` instead of opening the link.
+5. **Students:** each CR or class teacher sends `/joinposter` (a QR poster for their class) or `/invite` → 🎒
+   Students (a link) to the class group. Students tap it and send their ID once. That's all.
+6. **More colleges (optional):** `/addcollege ABC Engineering College` → `/invite` → 🎓 College admin. That college
+   gets its own files, people and settings; `/colleges` shows all of them, `/go 1` takes you back to yours.
+   Up to 3 **trusted admins** can manage every college for you: `/invite` → 🛡 Trusted admin.
 
 ## Daily use
 

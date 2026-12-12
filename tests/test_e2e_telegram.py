@@ -305,3 +305,38 @@ def test_webhook_mode_end_to_end(settings, store):
     assert httpx.get(base + "/health").json()["ok"] is True
     assert not fake.errors
     fake.stop()
+
+
+def test_many_colleges_end_to_end(settings, store):
+    """v4 through the real Telegram app: a stranger is asked to join, the owner makes a student link and its QR
+    poster (a real sendPhoto), and the stranger joins by typing the code."""
+    import re
+
+    from campusbot.hub import Hub
+
+    fake = FakeTelegram().start()
+    s = replace(settings, telegram_api=fake.url, bot_username="", page_size=8)
+    hub = Hub(s, store, FakeAI(embed=True))
+    catcher = ErrorCatcher()
+    logging.getLogger().addHandler(catcher)
+    try:
+        with running_bot(hub, fake):
+            fake.text(STUDENT_ID, "/start")
+            fake.wait(lambda m: m.chat_id == STUDENT_ID and "join your college" in m.text.lower())
+            fake.text(ADMIN_ID, "/invite student")
+            fake.wait(lambda m: m.chat_id == ADMIN_ID and any(b.get("callback_data") == "iv:b:_all" for b in m.buttons))
+            fake.press(ADMIN_ID, "iv:b:_all")
+            link = fake.wait(lambda m: m.chat_id == ADMIN_ID and "Student join link" in m.text)
+            code = re.search(r"join ([A-Z0-9]{8})", link.text).group(1)
+            fake.text(ADMIN_ID, "/joinposter")
+            poster = fake.wait(lambda m: m.method == "sendPhoto" and m.chat_id == ADMIN_ID)
+            assert "Join poster" in poster.text
+            fake.text(STUDENT_ID, f"join {code}")
+            fake.wait(lambda m: m.chat_id == STUDENT_ID and "Welcome" in m.text)
+            fake.wait(lambda m: m.chat_id == STUDENT_ID and "ID number" in m.text)
+    finally:
+        logging.getLogger().removeHandler(catcher)
+        fake.stop()
+    assert hub.college_of(STUDENT_ID) == 1
+    assert not fake.errors, fake.errors
+    assert not catcher.records, catcher.records

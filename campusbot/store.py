@@ -74,6 +74,7 @@ docs = Table(
     Column("wa_media_id", String(120), nullable=False, default=""),  # WhatsApp copy of the file (reused ~25 days)
     Column("wa_media_at", DateTime(timezone=True), nullable=True),
     Column("deleted_at", DateTime(timezone=True), nullable=True),  # when an admin deleted it (/trash keeps 30 days)
+    Column("college_id", Integer, nullable=False, default=1, index=True),  # 0 = a file for every college
 )
 
 users = Table(
@@ -92,6 +93,8 @@ users = Table(
     Column("muted", Boolean, nullable=False, default=False),  # class alerts off
     Column("bus_stops", String(600), nullable=False, default=""),  # "Porur|Adyar"; "-" = doesn't take the bus
     Column("lang_pref", String(4), nullable=False, default=""),  # chosen reply language ("" = follow how they type)
+    Column("college_id", Integer, nullable=False, default=0, index=True),  # 0 = hasn't joined a college yet
+    Column("graduated", Boolean, nullable=False, default=False),  # /promote moved them past the last year
 )
 
 roles = Table(  # who can upload: dean / hod / teacher / cr (the owner comes from ADMIN_IDS)
@@ -103,6 +106,9 @@ roles = Table(  # who can upload: dean / hod / teacher / cr (the owner comes fro
     Column("section", String(4), nullable=False, default=""),
     Column("added_by", BigInteger, nullable=False, default=0),
     Column("added_at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("college_id", Integer, nullable=False, default=1, index=True),
+    Column("name", String(100), nullable=False, default=""),  # "Rohit"
+    Column("title", String(40), nullable=False, default=""),  # a college admin's title: Dean, Principal…
 )
 
 invites = Table(
@@ -115,10 +121,17 @@ invites = Table(
     Column("created_by", BigInteger, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False, default=_now),
     Column("used_by", BigInteger, nullable=True),
+    Column("college_id", Integer, nullable=False, default=1, index=True),
+    Column("name", String(100), nullable=False, default=""),  # who it is for (staff invites)
+    Column("title", String(40), nullable=False, default=""),
+    Column("multi", Boolean, nullable=False, default=False),  # a student link many people can use
+    Column("off", Boolean, nullable=False, default=False),  # turned off with /links
+    Column("uses", Integer, nullable=False, default=0),
 )
 
-settings_table = Table(  # college settings set by admins: departments, dept codes, exams
+settings_table = Table(  # college settings set by admins: departments, dept codes, exams (college 0 = the platform)
     "settings", meta,
+    Column("college_id", Integer, primary_key=True, autoincrement=False, default=1),
     Column("key", String(40), primary_key=True),
     Column("value", Text, nullable=False),
 )
@@ -143,10 +156,12 @@ searches = Table(
     Column("query", String(200), nullable=False),
     Column("results", Integer, nullable=False),
     Column("at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("college_id", Integer, nullable=False, default=1, index=True),
 )
 
 aliases = Table(  # admin-made short forms: "cd" -> "computer design"
     "aliases", meta,
+    Column("college_id", Integer, primary_key=True, autoincrement=False, default=1),
     Column("alias", String(60), primary_key=True),
     Column("expansion", String(200), nullable=False),
     Column("created_by", BigInteger, nullable=False, default=0),
@@ -159,6 +174,7 @@ clicks = Table(  # which file a student picked for a search; 3 different student
     Column("doc_id", Integer, primary_key=True),
     Column("user_id", BigInteger, primary_key=True, autoincrement=False),
     Column("at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("college_id", Integer, nullable=False, default=1, index=True),
 )
 
 vectors = Table(  # embedding of each file, for meaning search
@@ -220,6 +236,7 @@ requests = Table(  # 📩 a student asked for a file that isn't uploaded yet
     Column("section", String(4), nullable=False, default=""),
     Column("at", DateTime(timezone=True), nullable=False, default=_now),
     Column("doc_id", Integer, nullable=True),  # the file that answered it (None = still open)
+    Column("college_id", Integer, nullable=False, default=1, index=True),
 )
 
 bus_pages = Table(  # each bus-sheet photo an admin posted, as read by AI (waits ~40 s for the rest of the album)
@@ -232,10 +249,12 @@ bus_pages = Table(  # each bus-sheet photo an admin posted, as read by AI (waits
     Column("drop_time", String(20), nullable=False, default=""),
     Column("rows", Text, nullable=False, default="[]"),  # JSON: [{sno, destination, stops, bus, box}]
     Column("status", String(8), nullable=False, default="pending"),  # pending | held | sent
+    Column("college_id", Integer, nullable=False, default=1, index=True),
 )
 
 bus_rows = Table(  # the day's routes (later photos for the same day replace rows with the same S.No)
     "bus_rows", meta,
+    Column("college_id", Integer, primary_key=True, autoincrement=False, default=1),
     Column("day", String(10), primary_key=True),
     Column("sno", Integer, primary_key=True, autoincrement=False),
     Column("bus", String(12), nullable=False),
@@ -251,7 +270,49 @@ bus_sent = Table(  # which buses each person was told, per day (for "changed sin
     Column("user_id", BigInteger, primary_key=True, autoincrement=False),
     Column("day", String(10), primary_key=True),
     Column("buses", String(200), nullable=False, default=""),
+    Column("college_id", Integer, nullable=False, default=1, index=True),
 )
+
+colleges = Table(  # v4: one bot, many colleges
+    "colleges", meta,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("name", String(120), nullable=False),
+    Column("created_by", BigInteger, nullable=False, default=0),
+    Column("created_at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("paused", Boolean, nullable=False, default=False),
+    Column("ai_limit", Integer, nullable=False, default=300),  # AI questions a day for the whole college
+)
+
+platform = Table(  # 🛡 trusted admins: manage every college (only the owner adds them)
+    "platform", meta,
+    Column("user_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("role", String(16), nullable=False, default="trusted"),
+    Column("name", String(100), nullable=False, default=""),
+    Column("added_by", BigInteger, nullable=False, default=0),
+    Column("added_at", DateTime(timezone=True), nullable=False, default=_now),
+)
+
+ai_usage = Table(  # AI questions used per college per day (for the daily limit)
+    "ai_usage", meta,
+    Column("college_id", Integer, primary_key=True, autoincrement=False),
+    Column("day", String(10), primary_key=True),
+    Column("n", Integer, nullable=False, default=0),
+)
+
+college_requests = Table(  # "add my college": the owner or a trusted admin approves
+    "college_requests", meta,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", BigInteger, nullable=False),
+    Column("college", String(120), nullable=False),
+    Column("name", String(100), nullable=False, default=""),
+    Column("title", String(40), nullable=False, default=""),
+    Column("at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("status", String(8), nullable=False, default="open"),  # open | ok | no
+    Column("handled_by", BigInteger, nullable=False, default=0),
+)
+
+SCOPED = (docs, users, roles, invites, searches, clicks, requests, bus_pages, bus_sent)  # got a college_id in v4
+REBUILT = (settings_table, aliases, bus_rows)  # college_id is part of the key, so the table is rebuilt once
 
 LEARN_AFTER = 3  # different students must pick the same file before the bot learns it
 
@@ -279,6 +340,7 @@ class Doc:
     wa_media_id: str = ""
     wa_media_at: datetime | None = None
     deleted_at: datetime | None = None
+    college_id: int = 1  # 0 = a file for every college
     score: float = field(default=0.0, compare=False)  # filled by search
 
     @property
@@ -327,30 +389,63 @@ def _doc(row) -> Doc:
 
 
 class Store:
-    """All database access. Thread-safe; keeps a small in-memory copy of the documents for fast search."""
+    """All database access. Thread-safe; keeps a small in-memory copy of the documents for fast search.
 
-    def __init__(self, url: str, echo: bool = False):
-        kwargs: dict = {"future": True, "echo": echo}
-        if url.startswith("sqlite"):
-            kwargs["connect_args"] = {"check_same_thread": False}
-            if url in ("sqlite://", "sqlite:///:memory:"):
-                from sqlalchemy.pool import StaticPool
+    v4: one database holds many colleges. `Store(url)` sees the whole database (backups, the platform, and the
+    single-college setup the tests use); `store.scoped(id)` is the same database seen by ONE college: every read is
+    filtered by college_id and every write is stamped with it, so one college can never see another's data."""
 
-                kwargs["poolclass"] = StaticPool  # one shared in-memory database for all threads
-        else:
-            kwargs.update(pool_pre_ping=True, pool_recycle=300, pool_size=3, max_overflow=2)
-        self.engine: Engine = create_engine(url, **kwargs)
-        meta.create_all(self.engine)
-        self._migrate()
+    def __init__(self, url: str = "", echo: bool = False, *, engine: Engine | None = None,
+                 college_id: int | None = None, shared: dict | None = None):
+        if engine is None:
+            kwargs: dict = {"future": True, "echo": echo}
+            if url.startswith("sqlite"):
+                kwargs["connect_args"] = {"check_same_thread": False}
+                if url in ("sqlite://", "sqlite:///:memory:"):
+                    from sqlalchemy.pool import StaticPool
+
+                    kwargs["poolclass"] = StaticPool  # one shared in-memory database for all threads
+            else:
+                kwargs.update(pool_pre_ping=True, pool_recycle=300, pool_size=3, max_overflow=2)
+            engine = create_engine(url, **kwargs)
+            meta.create_all(engine)
+            self.engine: Engine = engine
+            self._migrate()
+        self.engine = engine
+        self.cid = college_id  # None = the whole database
+        self._shared = shared if shared is not None else {"v": 0}
         self._cache: list[Doc] | None = None
         self._cache_at = 0.0
+        self._cache_v = -1
         self._lock = threading.Lock()
-        self.version = 0  # bumps on every change to docs, so search indexes know when to rebuild
+
+    def scoped(self, college_id: int) -> Store:
+        """The same database, seen by one college."""
+        return Store(engine=self.engine, college_id=int(college_id), shared=self._shared)
+
+    @property
+    def version(self) -> int:
+        """Bumps on every change to files, so search indexes know when to rebuild."""
+        return self._shared["v"]
+
+    @property
+    def _c(self) -> int:
+        """The college a new row belongs to (the whole-database view writes to college 1, as before v4)."""
+        return self.cid if self.cid is not None else 1
+
+    def _w(self, table) -> list:
+        """WHERE clause that keeps a query inside this college."""
+        return [] if self.cid is None else [table.c.college_id == self.cid]
+
+    def _wd(self) -> list:
+        """Files: this college's own plus the files sent to every college (college_id 0)."""
+        return [] if self.cid is None else [docs.c.college_id.in_((self.cid, 0))]
 
     def _migrate(self) -> None:
-        """Add columns that newer versions introduced (create_all never alters existing tables)."""
+        """Add columns and tables that newer versions introduced (create_all never alters existing tables)."""
         insp = inspect(self.engine)
-        for table in (docs, users, roles, invites):
+        pg = self.engine.dialect.name == "postgresql"
+        for table in (docs, users, roles, invites, searches, clicks, requests, bus_pages, bus_sent):
             have = {c["name"] for c in insp.get_columns(table.name)}
             for col in table.columns:
                 if col.name in have:
@@ -358,7 +453,7 @@ class Store:
                 ddl_type = col.type.compile(dialect=self.engine.dialect)
                 default = ""
                 if isinstance(col.type, Boolean):
-                    default = " DEFAULT FALSE" if self.engine.dialect.name == "postgresql" else " DEFAULT 0"
+                    default = " DEFAULT FALSE" if pg else " DEFAULT 0"
                 elif isinstance(col.type, Integer) and not col.nullable:
                     default = " DEFAULT 0"
                 elif isinstance(col.type, String) and not col.nullable:
@@ -366,17 +461,38 @@ class Store:
                 null = "" if col.nullable else " NOT NULL"
                 with self.engine.begin() as c:
                     c.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl_type}{default}{null}'))
+                    if col.name == "college_id":  # everything from before v4 belongs to the first college
+                        c.execute(text(f"UPDATE {table.name} SET college_id = 1"))
                 log.info("database: added column %s.%s", table.name, col.name)
+        for table in REBUILT:  # the key changed: copy into a new table with college_id in the key
+            have = [c["name"] for c in insp.get_columns(table.name)]
+            if "college_id" in have:
+                continue
+            tmp = table.to_metadata(MetaData(), name=f"{table.name}_v4")
+            cols = ", ".join(c for c in have if c in table.c)
+            with self.engine.begin() as c:
+                tmp.create(c)
+                c.execute(text(f"INSERT INTO {tmp.name} ({cols}, college_id) SELECT {cols}, 1 FROM {table.name}"))
+                c.execute(text(f"DROP TABLE {table.name}"))
+                c.execute(text(f"ALTER TABLE {tmp.name} RENAME TO {table.name}"))
+            log.info("database: %s now has a college_id", table.name)
+        with self.engine.begin() as c:
+            if not c.execute(select(colleges.c.id).limit(1)).first():  # the first college (named from COLLEGE_NAME)
+                name = (os.environ.get("COLLEGE_NAME") or "").strip() or "My college"
+                c.execute(insert(colleges).values(id=1, name=name[:120], created_at=_now()))
+                if pg:
+                    c.execute(text("SELECT setval(pg_get_serial_sequence('colleges', 'id'), 2, false)"))
 
     # ------------------------------------------------------------------ documents
     def add_doc(self, *, file_id: str, file_unique_id: str, kind: str, file_name: str, mime: str, size: int,
                 title: str, category: str, tags: str, body: str, uploaded_by: int, ocr: bool = False,
-                audience: str = "") -> Doc:
+                audience: str = "", every_college: bool = False) -> Doc:
         with self.engine.begin() as c:
             res = c.execute(insert(docs).values(
                 file_id=file_id, file_unique_id=file_unique_id, kind=kind, file_name=file_name[:255],
                 mime=mime[:128], size=size or 0, title=title[:300], category=category, tags=tags[:500],
-                body=body, uploaded_by=uploaded_by, created_at=_now(), ocr=ocr, audience=audience[:60]))
+                body=body, uploaded_by=uploaded_by, created_at=_now(), ocr=ocr, audience=audience[:60],
+                college_id=0 if every_college else self._c))
             new_id = res.inserted_primary_key[0]
         self.invalidate()
         doc = self.get(new_id)
@@ -384,7 +500,7 @@ class Store:
         return doc
 
     def get(self, doc_id: int, include_deleted: bool = False) -> Doc | None:
-        q = select(docs).where(docs.c.id == doc_id)
+        q = select(docs).where(docs.c.id == doc_id, *self._wd())
         if not include_deleted:
             q = q.where(docs.c.deleted.is_(False))
         with self.engine.connect() as c:
@@ -405,7 +521,7 @@ class Store:
 
     def find_duplicate(self, file_unique_id: str) -> Doc | None:
         with self.engine.connect() as c:
-            row = c.execute(select(docs).where(docs.c.file_unique_id == file_unique_id,
+            row = c.execute(select(docs).where(docs.c.file_unique_id == file_unique_id, *self._wd(),
                                                docs.c.deleted.is_(False))).first()
         return _doc(row) if row else None
 
@@ -415,20 +531,20 @@ class Store:
                             "wa_media_id", "wa_media_at")}
         if allowed:
             with self.engine.begin() as c:
-                c.execute(update(docs).where(docs.c.id == doc_id).values(**allowed))
+                c.execute(update(docs).where(docs.c.id == doc_id, *self._wd()).values(**allowed))
             self.invalidate()
         return self.get(doc_id, include_deleted=True)
 
     def delete_doc(self, doc_id: int) -> bool:
         with self.engine.begin() as c:
-            n = c.execute(update(docs).where(docs.c.id == doc_id, docs.c.deleted.is_(False))
+            n = c.execute(update(docs).where(docs.c.id == doc_id, docs.c.deleted.is_(False), *self._wd())
                           .values(deleted=True, deleted_at=_now())).rowcount
         self.invalidate()
         return n > 0
 
     def restore_doc(self, doc_id: int) -> bool:
         with self.engine.begin() as c:
-            n = c.execute(update(docs).where(docs.c.id == doc_id)
+            n = c.execute(update(docs).where(docs.c.id == doc_id, *self._wd())
                           .values(deleted=False, replaced_by=None, deleted_at=None)).rowcount
         self.invalidate()
         return n > 0
@@ -437,7 +553,7 @@ class Store:
         """Files an admin deleted in the last `days` days, newest first (not old versions replaced by a new one)."""
         since = _now() - timedelta(days=days)
         with self.engine.connect() as c:
-            rows = c.execute(select(docs).where(docs.c.deleted.is_(True), docs.c.replaced_by.is_(None),
+            rows = c.execute(select(docs).where(docs.c.deleted.is_(True), docs.c.replaced_by.is_(None), *self._wd(),
                                                 docs.c.deleted_at.is_not(None), docs.c.deleted_at >= since)
                              .order_by(desc(docs.c.deleted_at)).limit(limit)).all()
         return [_doc(r) for r in rows]
@@ -458,7 +574,7 @@ class Store:
 
     def replace_doc(self, old_id: int, new_id: int) -> None:
         with self.engine.begin() as c:
-            c.execute(update(docs).where(docs.c.id == old_id).values(deleted=True, replaced_by=new_id))
+            c.execute(update(docs).where(docs.c.id == old_id, *self._wd()).values(deleted=True, replaced_by=new_id))
         self.invalidate()
 
     def has_older_version(self, doc_id: int) -> bool:
@@ -475,7 +591,7 @@ class Store:
         since = _now() - timedelta(days=days)
         with self.engine.connect() as c:
             rows = c.execute(select(downloads_log.c.doc_id, downloads_log.c.user_id)
-                             .where(downloads_log.c.at >= since)).all()
+                             .where(downloads_log.c.at >= since)).all()  # (filtered to this college's files below)
         people: dict[int, set[int]] = {}
         for doc_id, uid in rows:
             people.setdefault(doc_id, set()).add(uid)
@@ -486,19 +602,21 @@ class Store:
     def all_docs(self, max_age: float = 300.0) -> list[Doc]:
         """Live documents, newest first. Cached in memory; refreshed after any change or every few minutes."""
         with self._lock:
-            if self._cache is not None and time.monotonic() - self._cache_at < max_age:
+            if self._cache is not None and self._cache_v == self.version and time.monotonic() - self._cache_at < max_age:
                 return self._cache
+        v = self.version
         with self.engine.connect() as c:
-            rows = c.execute(select(docs).where(docs.c.deleted.is_(False)).order_by(desc(docs.c.id))).all()
+            rows = c.execute(select(docs).where(docs.c.deleted.is_(False), *self._wd()).order_by(desc(docs.c.id))).all()
         fresh = [_doc(r) for r in rows]
         with self._lock:
-            self._cache, self._cache_at = fresh, time.monotonic()
+            self._cache, self._cache_at, self._cache_v = fresh, time.monotonic(), v
         return fresh
 
     def invalidate(self) -> None:
+        """Every college's view sees the change (a file for every college changes them all)."""
         with self._lock:
             self._cache = None
-            self.version += 1
+            self._shared["v"] += 1
 
     def latest(self, category: str | None = None, limit: int = 10, offset: int = 0) -> list[Doc]:
         items = [d for d in self.all_docs() if category is None or d.category == category]
@@ -517,7 +635,8 @@ class Store:
                 c.execute(update(users).where(users.c.user_id == user_id)
                           .values(name=name[:200], username=username[:100], last_seen=_now(), blocked_bot=False))
                 return False
-            c.execute(insert(users).values(user_id=user_id, name=name[:200], username=username[:100]))
+            c.execute(insert(users).values(user_id=user_id, name=name[:200], username=username[:100],
+                                           college_id=self.cid or 0))
             return True
 
     _PCOLS = ("branch", "year", "section", "student_id", "lang", "muted", "bus_stops", "lang_pref")
@@ -531,7 +650,7 @@ class Store:
         allowed = {k: v for k, v in fields.items() if k in self._PCOLS}
         with self.engine.begin() as c:
             if not c.execute(select(users.c.user_id).where(users.c.user_id == user_id)).first():
-                c.execute(insert(users).values(user_id=user_id))
+                c.execute(insert(users).values(user_id=user_id, college_id=self.cid or 0))
             if allowed:
                 c.execute(update(users).where(users.c.user_id == user_id).values(**allowed))
         return self.profile(user_id)
@@ -542,7 +661,8 @@ class Store:
 
     def all_user_ids(self) -> list[int]:
         with self.engine.connect() as c:
-            return [r[0] for r in c.execute(select(users.c.user_id).where(users.c.blocked_bot.is_(False)))]
+            return [r[0] for r in c.execute(select(users.c.user_id).where(users.c.blocked_bot.is_(False),
+                                                                          *self._w(users)))]
 
     # ------------------------------------------------------------------ subscriptions
     def subscriptions(self, user_id: int) -> set[str]:
@@ -563,14 +683,15 @@ class Store:
         with self.engine.connect() as c:
             q = (select(subs.c.user_id, *[users.c[k] for k in self._PCOLS])
                  .join(users, users.c.user_id == subs.c.user_id)
-                 .where(subs.c.category == category, users.c.blocked_bot.is_(False)))
+                 .where(subs.c.category == category, users.c.blocked_bot.is_(False), users.c.graduated.is_(False),
+                        *self._w(users)))
             return [(r[0], _profile(r[1:])) for r in c.execute(q)]
 
     def audience_users(self) -> list[tuple[int, Profile, datetime]]:
         """Every reachable user with their profile and last activity (for class / department alerts)."""
         with self.engine.connect() as c:
             q = select(users.c.user_id, *[users.c[k] for k in self._PCOLS], users.c.last_seen).where(
-                users.c.blocked_bot.is_(False))
+                users.c.blocked_bot.is_(False), users.c.graduated.is_(False), *self._w(users))
             out = []
             for r in c.execute(q):
                 seen = r[-1]
@@ -582,7 +703,8 @@ class Store:
     def users_with_ids(self) -> dict[str, int]:
         """student ID (upper case) -> user id, for personal seat alerts."""
         with self.engine.connect() as c:
-            q = select(users.c.student_id, users.c.user_id).where(users.c.student_id != "", users.c.blocked_bot.is_(False))
+            q = select(users.c.student_id, users.c.user_id).where(users.c.student_id != "", users.c.blocked_bot.is_(False),
+                                                                  *self._w(users))
             return {r[0].upper(): r[1] for r in c.execute(q)}
 
     def last_seen(self, user_id: int) -> datetime | None:
@@ -595,53 +717,98 @@ class Store:
     # ------------------------------------------------------------------ roles & invites
     def role_of(self, user_id: int) -> dict | None:
         with self.engine.connect() as c:
-            r = c.execute(select(roles).where(roles.c.user_id == user_id)).first()
+            r = c.execute(select(roles).where(roles.c.user_id == user_id, *self._w(roles))).first()
         return dict(r._mapping) if r else None
 
-    def set_role(self, user_id: int, role: str, dept: str = "", year: int = 0, section: str = "", by: int = 0) -> None:
+    def set_role(self, user_id: int, role: str, dept: str = "", year: int = 0, section: str = "", by: int = 0,
+                 name: str = "", title: str = "") -> None:
+        """A staff role in this college (a person has one role, in one college). Moves them into this college."""
         with self.engine.begin() as c:
             c.execute(delete(roles).where(roles.c.user_id == user_id))
             c.execute(insert(roles).values(user_id=user_id, role=role, dept=dept, year=year, section=section,
-                                           added_by=by))
+                                           added_by=by, college_id=self._c, name=name[:100], title=title[:40]))
             if not c.execute(select(users.c.user_id).where(users.c.user_id == user_id)).first():
-                c.execute(insert(users).values(user_id=user_id))
+                c.execute(insert(users).values(user_id=user_id, college_id=self._c))
+            elif self.cid is not None:
+                c.execute(update(users).where(users.c.user_id == user_id).values(college_id=self.cid))
+
+    def rename_role(self, user_id: int, name: str) -> bool:
+        with self.engine.begin() as c:
+            return c.execute(update(roles).where(roles.c.user_id == user_id, *self._w(roles))
+                             .values(name=name[:100])).rowcount > 0
 
     def remove_role(self, user_id: int) -> bool:
         with self.engine.begin() as c:
-            return c.execute(delete(roles).where(roles.c.user_id == user_id)).rowcount > 0
+            return c.execute(delete(roles).where(roles.c.user_id == user_id, *self._w(roles))).rowcount > 0
 
     def all_roles(self) -> list[dict]:
         with self.engine.connect() as c:
-            q = (select(roles, users.c.name, users.c.username).join(users, users.c.user_id == roles.c.user_id, isouter=True)
+            q = (select(roles, users.c.name.label("tg_name"), users.c.username)
+                 .join(users, users.c.user_id == roles.c.user_id, isouter=True).where(*self._w(roles))
                  .order_by(roles.c.role, roles.c.dept, roles.c.year, roles.c.section))
             return [dict(r._mapping) for r in c.execute(q)]
 
-    def create_invite(self, code: str, role: str, dept: str, year: int, section: str, by: int) -> None:
+    def create_invite(self, code: str, role: str, dept: str, year: int, section: str, by: int, *, name: str = "",
+                      title: str = "", multi: bool = False) -> None:
         with self.engine.begin() as c:
             c.execute(insert(invites).values(code=code, role=role, dept=dept, year=year, section=section,
-                                             created_by=by, created_at=_now()))
+                                             created_by=by, created_at=_now(), college_id=self._c, name=name[:100],
+                                             title=title[:40], multi=multi))
+
+    def find_invite(self, code: str) -> dict | None:
+        """An invite by its code (any college: the code says which college it belongs to). Case doesn't matter."""
+        code = (code or "").strip()
+        with self.engine.connect() as c:
+            r = c.execute(select(invites).where(invites.c.code == code)).first() or \
+                c.execute(select(invites).where(invites.c.code == code.upper())).first()
+        return dict(r._mapping) if r else None
 
     def take_invite(self, code: str, user_id: int, max_age_days: int = 7) -> dict | None:
-        """Use an invite once. Returns it, or None if unknown, used or expired."""
+        """Use an invite. Staff invites work once, for 7 days; student links (multi) work until turned off.
+        Returns it, or None if unknown, used, expired or turned off."""
+        inv = self.find_invite(code)
+        if not inv or inv["off"]:
+            return None
         with self.engine.begin() as c:
-            r = c.execute(select(invites).where(invites.c.code == code)).first()
-            if not r:
-                return None
-            inv = dict(r._mapping)
+            if inv["multi"]:
+                c.execute(update(invites).where(invites.c.code == inv["code"]).values(uses=invites.c.uses + 1))
+                return inv
             created = inv["created_at"]
             if created.tzinfo is None:
                 created = created.replace(tzinfo=UTC)
             if inv["used_by"] is not None or (_now() - created).days >= max_age_days:
                 return None
-            n = c.execute(update(invites).where(invites.c.code == code, invites.c.used_by.is_(None))
-                          .values(used_by=user_id)).rowcount
+            n = c.execute(update(invites).where(invites.c.code == inv["code"], invites.c.used_by.is_(None))
+                          .values(used_by=user_id, uses=1)).rowcount
             return inv if n == 1 else None
+
+    def student_links(self, created_by: int | None = None) -> list[dict]:
+        """This college's student join links (newest first); only one person's if created_by is given."""
+        q = select(invites).where(invites.c.multi.is_(True), *self._w(invites)).order_by(desc(invites.c.created_at))
+        if created_by is not None:
+            q = q.where(invites.c.created_by == created_by)
+        with self.engine.connect() as c:
+            return [dict(r._mapping) for r in c.execute(q)]
+
+    def student_link(self, dept: str, year: int, section: str) -> dict | None:
+        """The live student link for exactly this class (or department, or whole college), if one exists."""
+        with self.engine.connect() as c:
+            r = c.execute(select(invites).where(invites.c.multi.is_(True), invites.c.off.is_(False), *self._w(invites),
+                                                invites.c.dept == dept, invites.c.year == year,
+                                                invites.c.section == section).order_by(desc(invites.c.created_at))).first()
+        return dict(r._mapping) if r else None
+
+    def set_invite_off(self, code: str, off: bool = True) -> bool:
+        with self.engine.begin() as c:
+            return c.execute(update(invites).where(invites.c.code == code, *self._w(invites))
+                             .values(off=off)).rowcount > 0
 
     # ------------------------------------------------------------------ college settings
     def get_setting(self, key: str, default=None):
         import json
         with self.engine.connect() as c:
-            v = c.execute(select(settings_table.c.value).where(settings_table.c.key == key)).scalar()
+            v = c.execute(select(settings_table.c.value).where(settings_table.c.key == key,
+                                                               settings_table.c.college_id == self._c)).scalar()
         if v is None:
             return default
         try:
@@ -652,12 +819,15 @@ class Store:
     def set_setting(self, key: str, value) -> None:
         import json
         with self.engine.begin() as c:
-            c.execute(delete(settings_table).where(settings_table.c.key == key))
-            c.execute(insert(settings_table).values(key=key, value=json.dumps(value)))
+            c.execute(delete(settings_table).where(settings_table.c.key == key, settings_table.c.college_id == self._c))
+            c.execute(insert(settings_table).values(key=key, value=json.dumps(value), college_id=self._c))
         self.invalidate()
 
     # ------------------------------------------------------------------ admins
     def extra_admins(self) -> set[int]:
+        """Pre-v4 /addadmin admins (they act as the college admin of the first college)."""
+        if self.cid not in (None, 1):
+            return set()
         with self.engine.connect() as c:
             return {r[0] for r in c.execute(select(admins.c.user_id))}
 
@@ -675,17 +845,19 @@ class Store:
     # ------------------------------------------------------------------ aliases (layer 1)
     def aliases(self) -> dict[str, str]:
         with self.engine.connect() as c:
-            return {r[0]: r[1] for r in c.execute(select(aliases.c.alias, aliases.c.expansion))}
+            return {r[0]: r[1] for r in c.execute(select(aliases.c.alias, aliases.c.expansion)
+                                                  .where(aliases.c.college_id == self._c))}
 
     def set_alias(self, alias: str, expansion: str, by: int) -> None:
         with self.engine.begin() as c:
-            c.execute(delete(aliases).where(aliases.c.alias == alias))
-            c.execute(insert(aliases).values(alias=alias[:60], expansion=expansion[:200], created_by=by))
+            c.execute(delete(aliases).where(aliases.c.alias == alias, aliases.c.college_id == self._c))
+            c.execute(insert(aliases).values(alias=alias[:60], expansion=expansion[:200], created_by=by,
+                                             college_id=self._c))
         self.invalidate()
 
     def remove_alias(self, alias: str) -> bool:
         with self.engine.begin() as c:
-            n = c.execute(delete(aliases).where(aliases.c.alias == alias)).rowcount
+            n = c.execute(delete(aliases).where(aliases.c.alias == alias, aliases.c.college_id == self._c)).rowcount
         self.invalidate()
         return n > 0
 
@@ -698,7 +870,7 @@ class Store:
                                                   clicks.c.user_id == user_id)).first()
             if seen:
                 return False
-            c.execute(insert(clicks).values(query=query, doc_id=doc_id, user_id=user_id))
+            c.execute(insert(clicks).values(query=query, doc_id=doc_id, user_id=user_id, college_id=self._c))
             n = c.execute(select(func.count()).select_from(clicks)
                           .where(clicks.c.query == query, clicks.c.doc_id == doc_id)).scalar_one()
         if n == LEARN_AFTER:
@@ -709,7 +881,8 @@ class Store:
     def learned(self) -> dict[str, list[int]]:
         """query -> doc ids that at least LEARN_AFTER different students picked (most picked first)."""
         with self.engine.connect() as c:
-            q = (select(clicks.c.query, clicks.c.doc_id, func.count().label("n")).group_by(clicks.c.query, clicks.c.doc_id)
+            q = (select(clicks.c.query, clicks.c.doc_id, func.count().label("n")).where(*self._w(clicks))
+                 .group_by(clicks.c.query, clicks.c.doc_id)
                  .having(func.count() >= LEARN_AFTER).order_by(desc("n")))
             out: dict[str, list[int]] = {}
             for query, doc_id, _n in c.execute(q):
@@ -718,7 +891,7 @@ class Store:
 
     def forget(self, query: str) -> bool:
         with self.engine.begin() as c:
-            n = c.execute(delete(clicks).where(clicks.c.query == query)).rowcount
+            n = c.execute(delete(clicks).where(clicks.c.query == query, *self._w(clicks))).rowcount
         self.invalidate()
         return n > 0
 
@@ -728,10 +901,16 @@ class Store:
             c.execute(delete(vectors).where(vectors.c.doc_id == doc_id))
             c.execute(insert(vectors).values(doc_id=doc_id, model=model, dim=dim, vec=vec))
 
+    def _mine(self) -> set[int] | None:
+        """Ids of the files this college can see (None = no filter)."""
+        return None if self.cid is None else {d.id for d in self.all_docs()}
+
     def all_vectors(self, model: str) -> dict[int, bytes]:
+        mine = self._mine()
         with self.engine.connect() as c:
             return {r[0]: bytes(r[1]) for r in c.execute(select(vectors.c.doc_id, vectors.c.vec)
-                                                       .where(vectors.c.model == model))}
+                                                       .where(vectors.c.model == model))
+                    if mine is None or r[0] in mine}
 
     def missing_vectors(self, model: str) -> list[Doc]:
         have = set(self.all_vectors(model))
@@ -746,13 +925,17 @@ class Store:
                                            for i, (t, v) in enumerate(items)])
 
     def all_chunks(self, model: str) -> list[tuple[int, str, bytes]]:
+        mine = self._mine()
         with self.engine.connect() as c:
             return [(r[0], r[1], bytes(r[2])) for r in c.execute(
-                select(chunks.c.doc_id, chunks.c.text, chunks.c.vec).where(chunks.c.model == model))]
+                select(chunks.c.doc_id, chunks.c.text, chunks.c.vec).where(chunks.c.model == model))
+                if mine is None or r[0] in mine]
 
     def chunked_doc_ids(self, model: str) -> set[int]:
         with self.engine.connect() as c:
-            return {r[0] for r in c.execute(select(chunks.c.doc_id).where(chunks.c.model == model).distinct())}
+            ids = {r[0] for r in c.execute(select(chunks.c.doc_id).where(chunks.c.model == model).distinct())}
+        mine = self._mine()
+        return ids if mine is None else ids & mine
 
     # ------------------------------------------------------------------ key points (AI summary of a file)
     def get_summary(self, doc_id: int, lang: str) -> str | None:
@@ -799,17 +982,17 @@ class Store:
         q = query[:200].lower()
         since = _now() - timedelta(days=7)
         with self.engine.begin() as c:
-            if c.execute(select(requests.c.id).where(requests.c.user_id == user_id, requests.c.query == q,
+            if c.execute(select(requests.c.id).where(requests.c.user_id == user_id, requests.c.query == q, *self._w(requests),
                                                      requests.c.doc_id.is_(None), requests.c.at >= since)).first():
                 return False
             c.execute(insert(requests).values(user_id=user_id, query=q, branch=branch or "", year=year or 0,
-                                              section=section or "", at=_now()))
+                                              section=section or "", at=_now(), college_id=self._c))
             return True
 
     def open_requests(self, days: int = 60) -> list[dict]:
         since = _now() - timedelta(days=days)
         with self.engine.connect() as c:
-            return [dict(r) for r in c.execute(select(requests).where(requests.c.doc_id.is_(None),
+            return [dict(r) for r in c.execute(select(requests).where(requests.c.doc_id.is_(None), *self._w(requests),
                                                                       requests.c.at >= since)
                                                .order_by(requests.c.at)).mappings()]
 
@@ -827,12 +1010,14 @@ class Store:
     # ------------------------------------------------------------------ search log & stats
     def log_search(self, user_id: int, query: str, results: int) -> None:
         with self.engine.begin() as c:
-            c.execute(insert(searches).values(user_id=user_id, query=query[:200].lower(), results=results))
+            c.execute(insert(searches).values(user_id=user_id, query=query[:200].lower(), results=results,
+                                              college_id=self._c))
 
     def miss_count(self, query: str) -> int:
         with self.engine.connect() as c:
             return c.execute(select(func.count()).select_from(searches)
-                             .where(searches.c.query == query[:200].lower(), searches.c.results == 0)).scalar_one()
+                             .where(searches.c.query == query[:200].lower(), searches.c.results == 0,
+                                    *self._w(searches))).scalar_one()
 
     # ------------------------------------------------------------------ exam calendar
     def set_exams(self, doc_id: int, events: list[tuple[str, str, str]]) -> None:
@@ -861,13 +1046,13 @@ class Store:
             c.execute(delete(bus_pages).where(bus_pages.c.doc_id == doc_id))
             c.execute(insert(bus_pages).values(doc_id=doc_id, file_id=file_id, posted_by=posted_by, uploaded_at=_now(),
                                                date_read=date_read, drop_time=drop_time, rows=json.dumps(rows),
-                                               status="pending"))
+                                               status="pending", college_id=self._c))
 
     def bus_pages(self, statuses: tuple[str, ...] = ("pending",)) -> list[dict]:
         import json
 
         with self.engine.connect() as c:
-            q = select(bus_pages).where(bus_pages.c.status.in_(statuses)).order_by(bus_pages.c.doc_id)
+            q = select(bus_pages).where(bus_pages.c.status.in_(statuses), *self._w(bus_pages)).order_by(bus_pages.c.doc_id)
             out = []
             for r in c.execute(q).mappings():
                 d = dict(r)
@@ -881,15 +1066,18 @@ class Store:
 
     def bus_posters(self, since: datetime) -> set[int]:
         with self.engine.connect() as c:
-            return {r[0] for r in c.execute(select(bus_pages.c.posted_by).where(bus_pages.c.uploaded_at >= since))}
+            return {r[0] for r in c.execute(select(bus_pages.c.posted_by).where(bus_pages.c.uploaded_at >= since,
+                                                                                *self._w(bus_pages)))}
 
     def save_bus_rows(self, day: str, rows: list[dict]) -> None:
         import json
 
         with self.engine.begin() as c:
             for r in rows:
-                c.execute(delete(bus_rows).where(bus_rows.c.day == day, bus_rows.c.sno == r["sno"]))
+                c.execute(delete(bus_rows).where(bus_rows.c.day == day, bus_rows.c.sno == r["sno"],
+                                                 bus_rows.c.college_id == self._c))
                 c.execute(insert(bus_rows).values(day=day, sno=r["sno"], bus=r["bus"], destination=r["destination"],
+                                                  college_id=self._c,
                                                   stops="|".join(r["stops"]), file_id=r.get("file_id", ""),
                                                   box=json.dumps(r.get("box") or []), drop_time=r.get("drop_time", "")))
 
@@ -900,13 +1088,15 @@ class Store:
         import json
 
         with self.engine.connect() as c:
-            q = select(bus_rows).where(bus_rows.c.day >= start, bus_rows.c.day <= end).order_by(bus_rows.c.day,
+            q = select(bus_rows).where(bus_rows.c.day >= start, bus_rows.c.day <= end,
+                                       bus_rows.c.college_id == self._c).order_by(bus_rows.c.day,
                                                                                                bus_rows.c.sno)
             out = []
             for r in c.execute(q).mappings():
                 d = dict(r)
                 d["stops"] = [x for x in d["stops"].split("|") if x]
                 d["box"] = json.loads(d["box"] or "[]")
+                d.pop("college_id", None)
                 out.append(d)
         return out
 
@@ -919,24 +1109,156 @@ class Store:
         """Each person's buses on the last day before `day` they were told (for 'changed since yesterday')."""
         with self.engine.connect() as c:
             rows = c.execute(select(bus_sent.c.user_id, bus_sent.c.day, bus_sent.c.buses)
-                             .where(bus_sent.c.day < day).order_by(bus_sent.c.day)).all()
+                             .where(bus_sent.c.day < day, *self._w(bus_sent)).order_by(bus_sent.c.day)).all()
         return {r[0]: r[2] for r in rows}
 
     def bus_sent_on(self, day: str) -> dict[int, str]:
         with self.engine.connect() as c:
             return {r[0]: r[1] for r in c.execute(select(bus_sent.c.user_id, bus_sent.c.buses)
-                                                  .where(bus_sent.c.day == day))}
+                                                  .where(bus_sent.c.day == day, *self._w(bus_sent)))}
 
     def bus_sent_set(self, items: list[tuple[int, str, str]]) -> None:
         with self.engine.begin() as c:
             for uid, day, buses in items:
                 c.execute(delete(bus_sent).where(bus_sent.c.user_id == uid, bus_sent.c.day == day))
-                c.execute(insert(bus_sent).values(user_id=uid, day=day, buses=buses))
+                c.execute(insert(bus_sent).values(user_id=uid, day=day, buses=buses, college_id=self._c))
+
+    # ------------------------------------------------------------------ v4: colleges and the platform
+    def colleges(self) -> list[dict]:
+        with self.engine.connect() as c:
+            return [dict(r) for r in c.execute(select(colleges).order_by(colleges.c.id)).mappings()]
+
+    def college(self, college_id: int) -> dict | None:
+        with self.engine.connect() as c:
+            r = c.execute(select(colleges).where(colleges.c.id == college_id)).mappings().first()
+        return dict(r) if r else None
+
+    def add_college(self, name: str, by: int, ai_limit: int = 300) -> int:
+        with self.engine.begin() as c:
+            res = c.execute(insert(colleges).values(name=name.strip()[:120], created_by=by, created_at=_now(),
+                                                    ai_limit=ai_limit))
+            return int(res.inserted_primary_key[0])
+
+    def update_college(self, college_id: int, **fields) -> bool:
+        allowed = {k: v for k, v in fields.items() if k in ("name", "paused", "ai_limit")}
+        with self.engine.begin() as c:
+            return bool(allowed) and c.execute(update(colleges).where(colleges.c.id == college_id)
+                                               .values(**allowed)).rowcount > 0
+
+    def college_of(self, user_id: int) -> int:
+        """The college a person belongs to (0 = not joined yet)."""
+        with self.engine.connect() as c:
+            v = c.execute(select(users.c.college_id).where(users.c.user_id == user_id)).scalar()
+        return int(v or 0)
+
+    def set_college_of(self, user_id: int, college_id: int) -> None:
+        with self.engine.begin() as c:
+            if not c.execute(select(users.c.user_id).where(users.c.user_id == user_id)).first():
+                c.execute(insert(users).values(user_id=user_id, college_id=college_id))
+            else:
+                c.execute(update(users).where(users.c.user_id == user_id).values(college_id=college_id))
+
+    def leave_college(self, user_id: int) -> None:
+        """/remove: out of their college (role, class and alerts cleared; their ID too, so it can't be misused)."""
+        with self.engine.begin() as c:
+            c.execute(delete(roles).where(roles.c.user_id == user_id))
+            c.execute(delete(subs).where(subs.c.user_id == user_id))
+            c.execute(update(users).where(users.c.user_id == user_id)
+                      .values(college_id=0, branch="", year=0, section="", student_id="", graduated=False))
+
+    def promote(self, last_year: int) -> tuple[int, int]:
+        """/promote: every student of this college goes up a year; past `last_year` they graduate.
+        Returns (moved up, graduated)."""
+        moved = done = 0
+        with self.engine.begin() as c:
+            rows = c.execute(select(users.c.user_id, users.c.year).where(
+                users.c.year > 0, users.c.graduated.is_(False), *self._w(users))).all()
+            staff = {r[0] for r in c.execute(select(roles.c.user_id).where(*self._w(roles)))}
+            for uid, year in rows:
+                if uid in staff:
+                    continue
+                if year >= last_year:
+                    c.execute(update(users).where(users.c.user_id == uid).values(graduated=True, muted=True))
+                    done += 1
+                else:
+                    c.execute(update(users).where(users.c.user_id == uid).values(year=year + 1))
+                    moved += 1
+        return moved, done
+
+    def platform_admins(self) -> dict[int, dict]:
+        with self.engine.connect() as c:
+            return {r["user_id"]: dict(r) for r in c.execute(select(platform)).mappings()}
+
+    def add_platform_admin(self, user_id: int, name: str, by: int) -> None:
+        with self.engine.begin() as c:
+            c.execute(delete(platform).where(platform.c.user_id == user_id))
+            c.execute(insert(platform).values(user_id=user_id, role="trusted", name=name[:100], added_by=by))
+
+    def remove_platform_admin(self, user_id: int) -> bool:
+        with self.engine.begin() as c:
+            return c.execute(delete(platform).where(platform.c.user_id == user_id)).rowcount > 0
+
+    def ai_used(self, college_id: int, day: str) -> int:
+        with self.engine.connect() as c:
+            return int(c.execute(select(ai_usage.c.n).where(ai_usage.c.college_id == college_id,
+                                                            ai_usage.c.day == day)).scalar() or 0)
+
+    def ai_take(self, college_id: int, day: str, limit: int) -> bool:
+        """Count one AI question for the college today; False (and nothing counted) when the limit is reached."""
+        with self.engine.begin() as c:
+            n = c.execute(select(ai_usage.c.n).where(ai_usage.c.college_id == college_id,
+                                                     ai_usage.c.day == day)).scalar()
+            if n is None:
+                if limit <= 0:
+                    return False
+                c.execute(insert(ai_usage).values(college_id=college_id, day=day, n=1))
+                return True
+            if n >= limit:
+                return False
+            c.execute(update(ai_usage).where(ai_usage.c.college_id == college_id, ai_usage.c.day == day)
+                      .values(n=ai_usage.c.n + 1))
+            return True
+
+    def add_college_request(self, user_id: int, college: str, name: str, title: str) -> int:
+        with self.engine.begin() as c:
+            res = c.execute(insert(college_requests).values(user_id=user_id, college=college[:120], name=name[:100],
+                                                            title=title[:40], at=_now()))
+            return int(res.inserted_primary_key[0])
+
+    def college_request(self, rid: int) -> dict | None:
+        with self.engine.connect() as c:
+            r = c.execute(select(college_requests).where(college_requests.c.id == rid)).mappings().first()
+        return dict(r) if r else None
+
+    def open_college_requests(self) -> list[dict]:
+        with self.engine.connect() as c:
+            return [dict(r) for r in c.execute(select(college_requests).where(college_requests.c.status == "open")
+                                               .order_by(college_requests.c.id)).mappings()]
+
+    def close_college_request(self, rid: int, status: str, by: int) -> bool:
+        with self.engine.begin() as c:
+            return c.execute(update(college_requests).where(college_requests.c.id == rid,
+                                                            college_requests.c.status == "open")
+                             .values(status=status, handled_by=by)).rowcount > 0
+
+    def college_numbers(self, college_id: int, since: datetime) -> dict:
+        """For the /colleges dashboard."""
+        with self.engine.connect() as c:
+            people = c.execute(select(func.count()).select_from(users).where(users.c.college_id == college_id)
+                               ).scalar_one()
+            staff = c.execute(select(func.count()).select_from(roles).where(roles.c.college_id == college_id)
+                              ).scalar_one()
+            files = c.execute(select(func.count()).select_from(docs).where(docs.c.college_id == college_id,
+                                                                           docs.c.deleted.is_(False))).scalar_one()
+            found = c.execute(select(func.count()).select_from(searches).where(searches.c.college_id == college_id,
+                                                                               searches.c.at >= since)).scalar_one()
+        return {"people": int(people), "staff": int(staff), "files": int(files), "searches_7d": int(found)}
 
     # ------------------------------------------------------------------ weekly numbers + backup
     def missing_since(self, since: datetime, user_ids: set[int] | None = None, limit: int = 5) -> list[tuple[str, int]]:
         with self.engine.connect() as c:
-            q = select(searches.c.query, searches.c.user_id).where(searches.c.results == 0, searches.c.at >= since)
+            q = select(searches.c.query, searches.c.user_id).where(searches.c.results == 0, searches.c.at >= since,
+                                                                   *self._w(searches))
             rows = c.execute(q).all()
         from collections import Counter
 
@@ -946,7 +1268,7 @@ class Store:
     def joined_since(self) -> dict[int, datetime]:
         """user id -> when they joined (for 'new this week')."""
         with self.engine.connect() as c:
-            return {r[0]: r[1] for r in c.execute(select(users.c.user_id, users.c.joined_at))}
+            return {r[0]: r[1] for r in c.execute(select(users.c.user_id, users.c.joined_at).where(*self._w(users)))}
 
     def backup(self) -> bytes:
         """Every table as gzipped JSON (for the nightly backup). Small: files stay on Telegram."""
@@ -990,7 +1312,7 @@ class Store:
             for table in meta.sorted_tables:
                 rows = []
                 for r in dump["tables"].get(table.name, []):
-                    row = {}
+                    row = {"college_id": 1} if "college_id" in table.c and "college_id" not in r else {}  # pre-v4
                     for k, v in r.items():
                         if k not in table.c:
                             continue
@@ -1009,24 +1331,26 @@ class Store:
                     if len(pk) == 1 and isinstance(pk[0].type, Integer) and pk[0].autoincrement is True:
                         c.execute(text(f"SELECT setval(pg_get_serial_sequence('{table.name}', '{pk[0].name}'), "
                                        f"COALESCE((SELECT MAX({pk[0].name}) FROM {table.name}), 0) + 1, false)"))
+        self._migrate()  # a backup from before v4 has no colleges yet: the first college comes back
         self.invalidate()
         return counts
 
     def missing_searches(self, limit: int = 10) -> list[tuple[str, int]]:
         """Most common searches that found nothing: what students want but can't find."""
         with self.engine.connect() as c:
-            q = (select(searches.c.query, func.count().label("n")).where(searches.c.results == 0)
+            q = (select(searches.c.query, func.count().label("n")).where(searches.c.results == 0, *self._w(searches))
                  .group_by(searches.c.query).order_by(desc("n")).limit(limit))
             return [(r[0], r[1]) for r in c.execute(q)]
 
     def stats(self) -> dict:
         with self.engine.connect() as c:
-            n_users = c.execute(select(func.count()).select_from(users)).scalar_one()
+            n_users = c.execute(select(func.count()).select_from(users).where(*self._w(users))).scalar_one()
             n_active = c.execute(select(func.count()).select_from(users)
-                                 .where(users.c.blocked_bot.is_(False))).scalar_one()
-            n_searches = c.execute(select(func.count()).select_from(searches)).scalar_one()
-            n_downloads = c.execute(select(func.coalesce(func.sum(docs.c.downloads), 0))).scalar_one()
-            top = c.execute(select(docs.c.id, docs.c.title, docs.c.downloads).where(docs.c.deleted.is_(False))
+                                 .where(users.c.blocked_bot.is_(False), *self._w(users))).scalar_one()
+            n_searches = c.execute(select(func.count()).select_from(searches).where(*self._w(searches))).scalar_one()
+            n_downloads = c.execute(select(func.coalesce(func.sum(docs.c.downloads), 0))
+                                    .where(*self._w(docs))).scalar_one()
+            top = c.execute(select(docs.c.id, docs.c.title, docs.c.downloads).where(docs.c.deleted.is_(False), *self._wd())
                             .order_by(desc(docs.c.downloads)).limit(5)).all()
         live = self.all_docs()
         by_cat: dict[str, int] = {}

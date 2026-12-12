@@ -27,6 +27,7 @@ def store(tmp_path):
     s = Store(db_url(url))
     meta.drop_all(s.engine)
     meta.create_all(s.engine)
+    s._migrate()  # v4: the first college
     return s
 
 

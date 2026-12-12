@@ -197,7 +197,9 @@ def report_items(brain, today: date) -> list[tuple[int, str, None]]:
     people = brain.store.audience_users()
     joined = brain.store.joined_since()
     docs = brain.store.all_docs()
-    readers: list[tuple[int, Role]] = [(uid, Role("owner")) for uid in brain.s.owner_ids if uid > 0]
+    # without a hub the owner gets the whole-college report; with many colleges the owner uses /colleges instead
+    readers: list[tuple[int, Role]] = [] if getattr(brain, "hub", None) is not None else \
+        [(uid, Role("owner")) for uid in brain.s.owner_ids if uid > 0]
     owners = {x for x, _ in readers}
     for row in brain.store.all_roles():
         if row["role"] in ("dean", "hod") and row["user_id"] not in owners:
@@ -207,7 +209,7 @@ def report_items(brain, today: date) -> list[tuple[int, str, None]]:
         aud = r.audience()
         mine = [(u, p) for u, p, _ in people if p.student_id and in_audience(aud, p.branch, p.year, p.section)]
         new = [u for u, _ in mine if joined.get(u) and _aware(joined[u]) >= since]
-        top = r.name in ("owner", "dean")
+        top = r.name in ("owner", "trusted", "dean")
         files = [d for d in docs if (top or (d.audience and can_post_to(r, d.audience))) and d.created_at
                  and _aware(d.created_at) >= since]
         missing = brain.store.missing_since(since, {u for u, _ in mine} if not top else None)

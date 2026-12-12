@@ -3,12 +3,10 @@ so the same logic can later power a WhatsApp bot or a website."""
 
 from __future__ import annotations
 
-import html
 import re
 import threading
 import time
 from collections import OrderedDict, deque
-from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from . import bus
@@ -19,6 +17,22 @@ from .finder import Finder, find_roll, last_past_seat, local_today, seat_lookup
 from .i18n import LANG_NAMES, ai_language, detect, t
 from .ids import Klass, looks_like_id, parse_class, parse_id
 from .outbox import Outbox
+from .people import PeopleMixin
+from .replies import (  # noqa: F401 - re-exported: the adapters and tests import these from core
+    Button,
+    FileInfo,
+    Notify,
+    PersonalNotify,
+    Reply,
+    RunJob,
+    SendDoc,
+    SendPhoto,
+    Text,
+    Toast,
+    User,
+    esc,
+    short,
+)
 from .roles import (
     ROLES,
     Role,
@@ -33,88 +47,6 @@ from .roles import (
 )
 from .search import Searcher, normalize, parse_caption, profile_fit
 from .store import Doc, Profile, Store
-
-# --------------------------------------------------------------------------- reply types
-
-
-@dataclass
-class Button:
-    label: str
-    data: str | None = None  # callback data (max 64 bytes)
-    url: str | None = None
-
-
-@dataclass
-class Text:
-    text: str
-    buttons: list[list[Button]] = field(default_factory=list)
-    edit: bool = False  # replace the message the pressed button belongs to
-    keyboard: list[list[str]] | None = None  # persistent menu under the text box (private chats)
-
-
-@dataclass
-class SendDoc:
-    doc: Doc
-    caption: str
-    buttons: list[list[Button]] = field(default_factory=list)
-
-
-@dataclass
-class Notify:
-    """Send to many users (subscribers or everyone). The adapter paces it and skips people who blocked the bot."""
-
-    user_ids: list[int]
-    text: str
-    doc: Doc | None = None
-
-
-@dataclass
-class PersonalNotify:
-    """A different message per person (their language, their own seat…): [(user id, text, file or None)]."""
-
-    items: list[tuple[int, str, Doc | None]]
-
-
-@dataclass
-class Toast:
-    text: str  # small pop-up after a button press
-
-
-@dataclass
-class RunJob:
-    """Ask the app to run a scheduled job now (the nightly backup needs the app to send a file)."""
-
-    name: str
-    report_to: int = 0
-
-
-Reply = Text | SendDoc | Notify | PersonalNotify | Toast | RunJob
-
-
-@dataclass
-class User:
-    id: int
-    name: str = ""
-    username: str = ""
-
-
-@dataclass
-class FileInfo:
-    file_id: str
-    file_unique_id: str
-    kind: str  # document | photo | video | audio
-    file_name: str = ""
-    mime: str = ""
-    size: int = 0
-
-
-def esc(text: str) -> str:
-    return html.escape(text or "", quote=False)
-
-
-def short(text: str, n: int = 48) -> str:
-    text = re.sub(r"\s+", " ", text or "").strip()
-    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
 
 
 def human_size(n: int) -> str:
@@ -206,14 +138,21 @@ TOP_ONLY = {"broadcast", "stats", "aistatus", "reindex", "jobs", "autohide"}  # 
 SEARCH_TOOLS = {"alias", "unalias", "forget"}  # change search for everyone: owner, dean, HOD
 
 
-class Brain:
-    def __init__(self, settings: Settings, store: Store, ai: AI | None = None):
+class Brain(PeopleMixin):
+    """One college's bot. With a Hub (v4) there is one Brain per college, each seeing only its own data;
+    without one (tests, a single-college install) it sees the whole database, as before v4."""
+
+    def __init__(self, settings: Settings, store: Store, ai: AI | None = None, *, hub=None,
+                 outbox: Outbox | None = None):
         self.s = settings
         self.store = store
+        self.hub = hub
+        self.cid = store.cid  # None = the whole database (no hub)
         self.ai = ai or AI(settings.ai)
         self.finder = Finder(settings, store, self.ai)
         self.asker = AskIndex(store, self.ai)
-        self.outbox = Outbox(store)  # channels (Telegram, WhatsApp) register their senders here
+        self.outbox = outbox or Outbox(store)  # channels (Telegram, WhatsApp) register their senders here
+        self.pending_invite: dict[int, dict] = {}  # the named invite wizard, per staff member
         self.limiter = RateLimiter(settings.rate_per_min)
         self.last_query: OrderedDict[int, str] = OrderedDict()  # per user, for paging and learning
         self.pending_rename: dict[int, tuple[int, float]] = {}  # admin id -> (doc id, when) waiting for a title
@@ -231,13 +170,43 @@ class Brain:
         self._roles: dict[int, Role] = {}
         self._admins_at = 0.0
 
+    # the same helpers a Hub offers, so the Telegram/WhatsApp adapters work with one college or many
+    def find_duplicate(self, user: User, file_unique_id: str) -> Doc | None:
+        return self.store.find_duplicate(file_unique_id)
+
+    def brains(self, include_paused: bool = False) -> list[Brain]:
+        return [self]
+
+    def brain_for(self, user_id: int) -> Brain:
+        return self
+
+    @property
+    def primary(self) -> Brain:
+        return self
+
+    @property
+    def ai_ready(self) -> bool:
+        return self.asker.ready
+
+    @property
+    def college_name(self) -> str:
+        if self.hub is not None and self.cid:
+            return self.hub.college_name(self.cid)
+        return self.s.college
+
     # ------------------------------------------------------------------ roles
     def real_role(self, user_id: int) -> Role | None:
-        """owner (ADMIN_IDS) > roles table (dean/hod/teacher/cr) > old-style admins table (treated as dean)."""
+        """owner (ADMIN_IDS) > trusted admin (every college) > roles table (college admin/HOD/teacher/CR) >
+        old-style admins table (treated as the college admin)."""
         if user_id in self.s.owner_ids:
             return Role("owner")
+        if self.hub is not None:
+            trusted = self.hub.trusted()
+            if user_id in trusted:
+                return Role("trusted", person=trusted[user_id])
         if time.monotonic() - self._admins_at > 30:  # re-read roles at most every 30 s
-            self._roles = {r["user_id"]: Role(r["role"], r["dept"], r["year"], r["section"]) for r in self.store.all_roles()}
+            self._roles = {r["user_id"]: Role(r["role"], r["dept"], r["year"], r["section"], r.get("name") or "",
+                                              r.get("title") or "") for r in self.store.all_roles()}
             self._admins, self._admins_at = self.store.extra_admins(), time.monotonic()
         if user_id in self._roles:
             return self._roles[user_id]
@@ -257,17 +226,40 @@ class Brain:
 
     def is_top(self, user_id: int) -> bool:
         r = self.role(user_id)
-        return r is not None and r.name in ("owner", "dean")
+        return r is not None and r.name in ("owner", "trusted", "dean")
 
     def is_owner(self, user_id: int) -> bool:
         return user_id in self.s.owner_ids and user_id not in self.student_view
 
     def admin_ids(self) -> list[int]:
-        """Who hears about missing files, wrong files and learning: owners, deans and HODs."""
+        """Who hears about missing files, wrong files and learning: the college admins and HODs (and, without a
+        hub, the owners). A college with no admins yet falls back to the owner."""
         self.real_role(0)
-        ids = set(self.s.owner_ids) | self._admins
-        ids |= {uid for uid, r in self._roles.items() if r.name in ("dean", "hod")}
+        ids = self._admins | {uid for uid, r in self._roles.items() if r.name in ("dean", "hod")}
+        if self.hub is None or not ids:
+            ids |= set(self.s.owner_ids)
         return sorted(ids)
+
+    def top_ids(self) -> list[int]:
+        """Whole-college reminders (no bus sheet yet, holiday tomorrow?): the college admins, else the owner."""
+        self.real_role(0)
+        ids = self._admins | {uid for uid, r in self._roles.items() if r.name == "dean"}
+        if self.hub is None or not ids:
+            ids |= {u for u in self.s.owner_ids if u > 0}
+        return sorted(ids)
+
+    @staticmethod
+    def may_manage(r: Role | None, d: Doc, user_id: int) -> bool:
+        """Rename/delete/re-file a file? A file shared with every college: only the owner and trusted admins."""
+        if r is None:
+            return False
+        if d.college_id == 0:
+            return r.name in ("owner", "trusted")
+        return can_manage(r, d.audience, d.uploaded_by, user_id)
+
+    def ai_allowed(self) -> bool:
+        """The college's daily AI limit (set by the owner or a trusted admin)."""
+        return self.hub is None or not self.cid or self.hub.ai_take(self.cid)
 
     def lang(self, user: User) -> str:
         p = self.store.profile(user.id)
@@ -321,7 +313,7 @@ class Brain:
             extra.append(Button(t("btn_repeated", lang), f"rq:{d.id}"))
         rows.append(extra)
         r = self.role(user.id)
-        if r and can_manage(r, d.audience, d.uploaded_by, user.id):
+        if r and self.may_manage(r, d, user.id):
             rows.append([Button("✏️ Rename", f"a:ren:{d.id}"), Button("🗂 Category", f"a:pick:{d.id}"),
                          Button("🗑 Delete", f"a:del:{d.id}")])
         return rows
@@ -366,7 +358,7 @@ class Brain:
         if arg.startswith("inv_"):
             return self.join(user, arg[4:])
         lang = self.lang(user)
-        replies: list[Reply] = [Text(t("welcome", lang, college=esc(self.s.college), n=self.store.count_in()),
+        replies: list[Reply] = [Text(t("welcome", lang, college=esc(self.college_name), n=self.store.count_in()),
                                      keyboard=self.keyboard())]
         r = self.role(user.id)
         if r:
@@ -619,9 +611,12 @@ class Brain:
             "📅 Upload an exam timetable (#tt): the bot reads the dates into the exam calendar (/myexams) and "
             "reminds each student the evening before, with their seat.",
             "",
-            "👥 <b>People:</b> <code>/invite hod CSE</code> · <code>/invite teacher 3rd year CSE-B</code> · "
-            "<code>/invite cr 3rd year CSE-B</code> (send them the link)",
-            "<code>/setrole 24JUCS224 cr 3rd year CSE-B</code> · <code>/removerole 24JUCS224</code> · /team",
+            "👥 <b>People:</b> /invite asks who (name, title, branch, class) and makes the link. Students: /invite → "
+            "🎒 Students gives a join link for your class (they only type their ID) · /joinposter prints it as a QR "
+            "poster · /links shows your links (turn one off any time)",
+            "/team · <code>/staffname 123456789 Rohit</code> · <code>/setrole 24JUCS224 cr 3rd year CSE-B</code> · "
+            "<code>/removerole 24JUCS224</code> · <code>/remove 24JUCS224</code> (out of the college) · "
+            "<code>/move 24JUCS224 2nd year CSE-B</code>",
             "",
             "🗂 <b>Files:</b> open any file and use ✏️ 🗂 🗑 under it · /recent · /trash (undo deletes, 30 days) · "
             "/rename 12 New title · /setcat 12 qb · /delete 12 · /restore 12",
@@ -631,13 +626,23 @@ class Brain:
             "📩 /requests: files students asked for. Upload one and they get it automatically.",
             "🕳 /missing: what students searched for and didn't find",
         ]
-        if r.name in ("owner", "dean", "hod"):
+        if r.name in ("owner", "trusted", "dean", "hod"):
             lines.append("🔤 <b>Search:</b> /alias cd computer design · /aliases · /forget cd qb")
-        if r.name in ("owner", "dean"):
-            lines += ["🕒 /jobs: evening exam reminders, Monday report, nightly backup (run now or change times)",
+        if r.name in ("owner", "trusted", "dean"):
+            lines += ["⚙️ /settings: your college on one page · 🎓 /promote once a year (everyone up a year; "
+                      "<code>/years 4</code>)",
+                      "🕒 /jobs: evening exam reminders, Monday report, nightly backup (run now or change times)",
                       "📦 /autohide 60: timetables, circulars and seating plans leave search after 60 days (/autohide off)",
                       "⚙️ <b>College:</b> /deptcode AD ADS · /exams CIA 1, CIA 2, Semester · /sections A B C D",
                       "/stats · /broadcast message · /aistatus · /reindex"]
+        if r.name in ("owner", "trusted") and self.hub is not None:
+            lines += ["", "🏫 <b>Every college</b> (you are " + esc(r.display) + "): /colleges (numbers, requests, "
+                      "pause) · <code>/go 2</code> (work inside college 2) · <code>/addcollege Name</code> · "
+                      "<code>/renamecollege 2 Name</code> · <code>/ailimit 2 500</code> · <code>/pausecollege 2</code> · "
+                      "<code>/resumecollege 2</code> · /trusted",
+                      "🌍 Add <code>#allcolleges</code> to a caption to share a file with every college."]
+            if r.name == "owner":
+                lines.append("🛡 Trusted admins (up to 3): /invite → 🛡 Trusted admin · <code>/untrust 123</code>")
         lines.append("🎒 /studentview: see the bot as a student does")
         return [Text("\n".join(lines))]
 
@@ -647,7 +652,12 @@ class Brain:
         if not text:
             return []
         self.store.touch_user(user.id, user.name, user.username)
+        wizard = self.invite_text(user, text)
+        if wizard is not None:
+            return wizard
         self._note_lang(user, text)
+        if text in ("⭐", "🌟", "★", "⭐️"):  # a star on its own: the saved files
+            return self.my_files(user)
         if user.id in self.pending_rename and self.is_admin(user.id):
             doc_id, when = self.pending_rename.pop(user.id)
             if text.lower() in ("cancel", "stop", "no"):
@@ -956,6 +966,16 @@ class Brain:
                 return out
             if kind == "sa":
                 return self.send_all(user)
+            if kind == "iv":  # the invite wizard
+                return self.invite_button(user, parts)
+            if kind == "lk":  # turn a student join link off / on
+                return self.link_button(user, parts)
+            if kind == "jp":  # the QR join poster of a link
+                return [Toast("🖼"), *self.joinposter(user, parts[1])]
+            if kind == "pm":
+                if parts[1] == "yes":
+                    return [Toast("🎓"), *self.promote(user, confirm=True)]
+                return [Toast("OK"), Text("OK, nothing changed.", edit=True)]
             if kind == "sv":  # ⭐ Save / un-save
                 on = self.store.toggle_save(user.id, int(parts[1]))
                 return [Toast(t("saved_on" if on else "saved_off", self.lang(user)))]
@@ -1100,7 +1120,7 @@ class Brain:
         d = self.store.get(doc_id, include_deleted=True)
         if not d:
             return [Toast("File not found.")]
-        if not can_manage(r, d.audience, d.uploaded_by, user.id):
+        if not self.may_manage(r, d, user.id):
             return [Toast("You can only send or change files for your own class/department (or your own uploads).")]
         if action == "cat":
             d = self.store.update_doc(doc_id, category=self.s.category(arg).key)
@@ -1213,6 +1233,11 @@ class Brain:
             return [self._card(dup, "♻️ Already saved")]
         original_caption = caption
         audience, caption = self._audience_from_caption(r, caption)
+        every = bool(self.hub is not None and r.name in ("owner", "trusted")
+                     and re.search(r"#(allcolleges|everycollege)\b", caption, re.I))
+        if every:  # 🌍 the owner / a trusted admin shares one file with every college
+            caption = re.sub(r"#(allcolleges|everycollege)\b", " ", caption, flags=re.I)
+            audience = ""
         if bus.looks_like_sheet(caption, body):
             return self._bus_upload(user, f, caption, data, audience)
         if not force:  # the same document uploaded again from another phone/forward: ask before saving a copy
@@ -1247,8 +1272,8 @@ class Brain:
         d = self.store.add_doc(file_id=f.file_id, file_unique_id=f.file_unique_id, kind=f.kind,
                                file_name=f.file_name or "", mime=f.mime or "", size=f.size or 0, title=title,
                                category=category, tags=" ".join(tags), body=body, uploaded_by=user.id, ocr=ocr,
-                               audience=audience)
-        notes = []
+                               audience=audience, every_college=every)
+        notes = ["🌍 Shared with every college."] if every else []
         if category in ("tt", "circular", "other") and body:  # exam timetable? fill the exam calendar
             from .jobs import pretty_day, read_exams
 
@@ -1383,7 +1408,7 @@ class Brain:
 
     def requests_cmd(self, user: User) -> list[Reply]:
         r = self.role(user.id)
-        top = r is not None and r.name in ("owner", "dean")
+        top = r is not None and r.name in ("owner", "trusted", "dean")
         rows = [x for x in self.store.open_requests()
                 if top or (r and in_audience(r.audience(), x["branch"], x["year"], x["section"]))]
         if not rows:
@@ -1462,7 +1487,7 @@ class Brain:
         used = [g for g in tags if g in groups]
         if used and can_post_to(r, groups[used[0]]["audience"]):
             audience = groups[used[0]]["audience"]
-        elif tags & {"all", "everyone", "college"} and r.name in ("owner", "dean", "hod"):
+        elif tags & {"all", "everyone", "college"} and r.name in ("owner", "trusted", "dean", "hod"):
             audience = ""
         elif "dept" in tags and r.name in ("hod", "teacher") and r.dept:
             audience = f"dept:{r.dept}"
@@ -1506,7 +1531,7 @@ class Brain:
             return [Text(f"As {esc(r.title)}, one of these classes must be yours.")]
         groups = self.groups()
         old = groups.get(name)
-        if old and old["by"] != user.id and r.name not in ("owner", "dean"):
+        if old and old["by"] != user.id and r.name not in ("owner", "trusted", "dean"):
             return [Text(f"<code>#{esc(name)}</code> was made by someone else. Pick another name.")]
         groups[name] = {"audience": audience, "by": user.id}
         self.store.set_setting("groups", groups)
@@ -1532,7 +1557,7 @@ class Brain:
         groups = self.groups()
         if name not in groups:
             return [Text(f"No combined class <code>#{esc(name)}</code>. /groups lists them.")]
-        if not r or (groups[name]["by"] != user.id and r.name not in ("owner", "dean")):
+        if not r or (groups[name]["by"] != user.id and r.name not in ("owner", "trusted", "dean")):
             return [Text("Only the person who made it, the dean or the owner can remove it.")]
         del groups[name]
         self.store.set_setting("groups", groups)
@@ -1553,7 +1578,7 @@ class Brain:
         muted = sum(1 for _, p in people if p.muted)
         wa = sum(1 for uid, _ in people if uid < 0)
         langs = Counter(p.lang for _, p in people)
-        top = r.name in ("owner", "dean")
+        top = r.name in ("owner", "trusted", "dean")
         files = [d for d in self.store.all_docs() if top or (d.audience and can_post_to(r, d.audience))]
         downloads = sum(d.downloads for d in files)
         lines = [f"📊 <b>{esc(audience_label(aud))}</b>", "",
@@ -1607,7 +1632,11 @@ class Brain:
         if d is None:
             return Text("File not found.", edit=edit)
         cat = self.s.category(d.category)
-        lines = [f"{note}", "", f"<b>{esc(d.title)}</b>  (#{d.id})", f"{cat.label}  ·  👥 for {esc(audience_label(d.audience))}"]
+        who = "every college" if d.college_id == 0 else audience_label(d.audience)
+        lines = [f"{note}", "", f"<b>{esc(d.title)}</b>  (#{d.id})", f"{cat.label}  ·  👥 for {esc(who)}"]
+        by = self.real_role(d.uploaded_by) if d.uploaded_by else None
+        if by:
+            lines.append(f"👤 Uploaded by {esc(by.display)}")
         if d.tags:
             lines.append(" ".join(f"#{t}" for t in d.tags.split()))
         if d.body:
@@ -1668,6 +1697,8 @@ class Brain:
         if not self.is_admin(user.id) and not self.limiter.allow(user.id):
             return [Text(t("too_many", lang))]
         self.store.touch_user(user.id, user.name, user.username)
+        if not self.ai_allowed():
+            return [Text(t("ai_limit", lang))]
         a = self.asker.ask(question, lang, doc_id, history)
         self.store.log_search(user.id, "ask: " + question, len(a.docs) if a else 0)
         if a is None:
@@ -1690,6 +1721,8 @@ class Brain:
             return [Text(t("voice_off", lang))]
         if not self.is_admin(user.id) and not self.limiter.allow(user.id):
             return [Text(t("too_many", lang))]
+        if not self.ai_allowed():
+            return [Text(t("ai_limit", lang))]
         heard = transcribe(data, mime)
         if not heard or len(heard.strip()) < 2:
             return [Text(t("voice_fail", lang))]
@@ -1743,6 +1776,8 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             return [Toast("📝"), Text(cached, [self._doc_button(d), self._lang_row(f"kp:{d.id}", lang)])]
         if not self.ai.can_chat:
             return [Text(t("ask_off", lang))]
+        if not self.ai_allowed():
+            return [Text(t("ai_limit", lang))]
         if not self.is_admin(user.id) and not self.limiter.allow(user.id):
             return [Text(t("too_many", lang))]
         language = ai_language(lang)
@@ -1799,42 +1834,6 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             k = Klass(k.dept)
         return role, k if need else None, ""
 
-    def invite(self, user: User, arg: str) -> list[Reply]:
-        actor = self.role(user.id)
-        if not actor or actor.name == "cr":
-            return [Text("Only the owner, dean, HODs and class teachers can invite people.")]
-        role, k, err = self._parse_role_args(actor, arg)
-        if err:
-            return [Text(f"Usage: <code>/invite hod CSE</code> · <code>/invite teacher 3rd year CSE-B</code> · "
-                         f"<code>/invite cr 3rd year CSE-B</code> · <code>/invite dean</code>\n{err}")]
-        if not can_assign(actor, role, k):
-            return [Text(f"As {esc(actor.title)} you can't invite a {role} for {esc(k.label if k else 'the college')}.")]
-        import secrets
-
-        code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(7))
-        self.store.create_invite(code, role, k.dept if k else "", k.year if k else 0, k.section if k else "", user.id)
-        new = Role(role, k.dept if k else "", k.year if k else 0, k.section if k else "")
-        lines = [f"✉️ Invite for <b>{esc(new.title)}</b> (works once, for 7 days):"]
-        if self.s.bot_username:
-            lines.append(f"Telegram: https://t.me/{self.s.bot_username}?start=inv_{code}")
-        lines.append(f"WhatsApp or Telegram: send <code>join {code}</code> to the bot")
-        return [Text("\n".join(lines))]
-
-    def join(self, user: User, code: str) -> list[Reply]:
-        self.store.touch_user(user.id, user.name, user.username)
-        inv = self.store.take_invite(code.strip().upper(), user.id)
-        if not inv:
-            return [Text("❌ This invite doesn't work: it was already used, expired after 7 days, or has a typo. "
-                         "Ask for a new one.")]
-        self.store.set_role(user.id, inv["role"], inv["dept"], inv["year"], inv["section"], inv["created_by"])
-        self._roles_changed()
-        r = Role(inv["role"], inv["dept"], inv["year"], inv["section"])
-        replies: list[Reply] = [Text(f"🎉 You are now <b>{esc(r.title)}</b>.\n\nSend me any file with a caption "
-                                     f"(e.g. <code>CIA 1 timetable</code>) to share it with "
-                                     f"<b>{esc(audience_label(r.audience()))}</b>. /adminhelp shows everything you can do.")]
-        replies.append(Notify([inv["created_by"]], f"✅ {esc(user.name or str(user.id))} joined as {esc(r.title)}."))
-        return replies
-
     def _find_user(self, ref: str) -> int | None:
         ref = ref.strip()
         if ref.lstrip("-").isdigit() and not looks_like_id(ref):
@@ -1880,20 +1879,6 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
         self.store.remove_admin(uid)
         self._roles_changed()
         return [Text(f"✅ Removed the role of {esc(arg.strip())}.")]
-
-    def team(self, user: User) -> list[Reply]:
-        rows = self.store.all_roles()
-        lines = ["👥 <b>Team</b>", "👑 Owner: " + ", ".join(map(str, sorted(self.s.owner_ids)))]
-        for r in rows:
-            role = Role(r["role"], r["dept"], r["year"], r["section"])
-            name = r.get("name") or r.get("username") or str(r["user_id"])
-            lines.append(f"{esc(role.title)} · {esc(name)} ({r['user_id']})")
-        legacy = sorted(self.store.extra_admins() - {r["user_id"] for r in rows})
-        if legacy:
-            lines.append("🛠 Admins: " + ", ".join(map(str, legacy)))
-        if len(lines) == 2:
-            lines.append("No one else yet. Invite people with /invite.")
-        return [Text("\n".join(lines))]
 
     def notice(self, user: User, arg: str) -> list[Reply]:
         r = self.role(user.id)
@@ -1961,7 +1946,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
 
     def settings_cmd(self, user: User, name: str, arg: str) -> list[Reply]:
         r = self.role(user.id)
-        if not r or r.name not in ("owner", "dean"):
+        if not r or r.name not in ("owner", "trusted", "dean"):
             return [Text("Only the owner or the dean can change college settings.")]
         if name == "deptcode":
             # one pair, or many lines at once: "/deptcode CS CSE\n/deptcode AIDS ADS" or "CS CSE, AIDS ADS"
@@ -1987,6 +1972,11 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
                 return [Text("Usage: <code>/exams CIA 1, CIA 2, Model, Semester</code>\nNow: " + esc(", ".join(now)))]
             self.store.set_setting("exams", exams)
             return [Text("✅ Exams: " + esc(", ".join(exams)))]
+        if name == "years":
+            if not arg.isdigit() or not 1 <= int(arg) <= 6:
+                return [Text(f"Usage: <code>/years 4</code> (how many years a course has; now {self.last_year()})")]
+            self.store.set_setting("years", int(arg))
+            return [Text(f"✅ Courses here have {int(arg)} years (/promote graduates students after that).")]
         if name == "sections":
             secs = [x.strip().upper() for x in re.split(r"[,\s]+", arg) if x.strip()]
             if not secs:
@@ -2010,13 +2000,15 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
         """Admin slash commands: name without '/', arg = the rest of the message."""
         if name == "studentview":
             return self.studentview(user)
+        if name == "join":
+            return self.join(user, arg) if arg.strip() else [Text("Usage: <code>/join ABC1234</code>")]
         if not self.is_admin(user.id):
             return [Text("This command is for admins only.")]
         arg = (arg or "").strip()
         r = self.role(user.id)
-        if name in TOP_ONLY and r.name not in ("owner", "dean"):
+        if name in TOP_ONLY and r.name not in ("owner", "trusted", "dean"):
             return [Text(f"/{name} is for the owner and the dean.")]
-        if name in SEARCH_TOOLS and r.name not in ("owner", "dean", "hod"):
+        if name in SEARCH_TOOLS and r.name not in ("owner", "trusted", "dean", "hod"):
             return [Text(f"/{name} is for HODs, the dean and the owner. Ask them to add the short form.")]
         if name == "invite":
             return self.invite(user, arg)
@@ -2026,6 +2018,20 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             return self.removerole(user, arg)
         if name == "team":
             return self.team(user)
+        if name == "staffname":
+            return self.staffname(user, arg)
+        if name == "links":
+            return self.links(user)
+        if name in ("joinposter", "poster", "qr"):
+            return self.joinposter(user)
+        if name in ("remove", "kick"):
+            return self.remove_person(user, arg)
+        if name == "move":
+            return self.move_student(user, arg)
+        if name == "promote":
+            return self.promote(user)
+        if name in ("settings", "college"):
+            return self.college_page(user)
         if name == "notice":
             return self.notice(user, arg)
         if name == "combine":
@@ -2040,7 +2046,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             return self.jobs_cmd(user, arg)
         if name == "nobus":
             return self.nobus(user, arg)
-        if name in ("deptcode", "exams", "sections"):
+        if name in ("deptcode", "exams", "sections", "years"):
             return self.settings_cmd(user, name, arg)
         if name == "stats":
             st = self.store.stats()
@@ -2061,7 +2067,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             return self.requests_cmd(user)
         if name == "trash":
             r = self.role(user.id)
-            items = [d for d in self.store.trash(30) if can_manage(r, d.audience, d.uploaded_by, user.id)]
+            items = [d for d in self.store.trash(30) if self.may_manage(r, d, user.id)]
             if not items:
                 return [Text("🗑 The trash is empty (files deleted in the last 30 days show here).")]
             rows = [[Button(f"↩️ #{d.id} {short(d.title, 36)}", f"a:undo:{d.id}")] for d in items[:20]]
@@ -2097,7 +2103,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             if not d:
                 return [Text(f"No file #{doc_id}.")]
             r = self.role(user.id)
-            if not r or not can_manage(r, d.audience, d.uploaded_by, user.id):
+            if not r or not self.may_manage(r, d, user.id):
                 return [Text(f"You can't change #{doc_id}: it belongs to {esc(audience_label(d.audience))}. "
                              "Ask the person who uploaded it, or an HOD/the dean.")]
             if name == "delete":
@@ -2156,7 +2162,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             if not arg:
                 return [Text("Usage: /broadcast Exams start on 15 Dec. All the best!")]
             ids = [u for u in self.store.all_user_ids() if u != user.id]
-            return [Text(f"📣 Sending to {len(ids)} user(s)…"), Notify(ids, f"📣 <b>{esc(self.s.college)}</b>\n\n{esc(arg)}")]
+            return [Text(f"📣 Sending to {len(ids)} user(s)…"), Notify(ids, f"📣 <b>{esc(self.college_name)}</b>\n\n{esc(arg)}")]
         if name in ("addadmin", "removeadmin", "admins"):
             if not self.is_owner(user.id):
                 return [Text("Only the owner (ADMIN_IDS) can manage admins.")]

@@ -36,6 +36,7 @@ from .core import (
     Reply,
     RunJob,
     SendDoc,
+    SendPhoto,
     Text,
     Toast,
     User,
@@ -51,7 +52,11 @@ TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md")
 ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "setcat", "broadcast",
                   "addadmin", "removeadmin", "admins", "alias", "unalias", "aliases", "forget", "aistatus",
                   "studentview", "invite", "setrole", "removerole", "team", "notice", "deptcode", "exams", "sections",
-                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs", "nobus", "trash", "autohide", "requests"]
+                  "combine", "groups", "uncombine", "classstats", "mystats", "jobs", "nobus", "trash", "autohide", "requests",
+                  # v4: people, links, the college page, and the platform (many colleges)
+                  "staffname", "links", "joinposter", "poster", "qr", "remove", "kick", "move", "promote", "settings",
+                  "college", "years", "colleges", "go", "switch", "addcollege", "renamecollege", "ailimit",
+                  "pausecollege", "resumecollege", "trusted", "untrust", "newcollege", "join"]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -181,7 +186,11 @@ class TelegramBot:
                 elif isinstance(r, (Notify, PersonalNotify)):
                     context.application.create_task(self.notify(context, r, chat_id))
                 elif isinstance(r, RunJob):
-                    context.application.create_task(self.run_job(context.bot, r))
+                    who = self.brain.brain_for(r.report_to) if r.report_to else None
+                    context.application.create_task(self.run_job(context.bot, r, who))
+                elif isinstance(r, SendPhoto) and chat_id is not None:
+                    await context.bot.send_photo(chat_id, photo=r.data, caption=fit_html(r.caption, 1024),
+                                                 parse_mode=ParseMode.HTML)
             except Forbidden:
                 if update.effective_user:
                     await asyncio.to_thread(self.brain.store.mark_blocked, update.effective_user.id)
@@ -267,12 +276,13 @@ class TelegramBot:
         if len(self.crops) > 2000:
             self.crops.clear()
 
-    async def send_bus(self, bot, force: bool = False, report_to: int = 0) -> None:
-        """Send each person their bus from the sheet pages waiting to go out."""
+    async def send_bus(self, bot, force: bool = False, report_to: int = 0, brain=None) -> None:
+        """Send each person their bus from the sheet pages waiting to go out (one college)."""
         from . import jobs
 
+        brain = brain or self.brain.primary
         today = jobs.now_local().date()
-        items, posters, summary = await asyncio.to_thread(bus.prepare, self.brain, today, force)
+        items, posters, summary = await asyncio.to_thread(bus.prepare, brain, today, force)
         if not summary:
             if report_to:
                 await bot.send_message(report_to, "🚌 There's no new bus sheet waiting to be sent.")
@@ -288,11 +298,11 @@ class TelegramBot:
             counts = await self.brain.outbox.deliver(items, None)
             log.info("bus alerts: %s", counts)
 
-    async def ask_holiday(self, bot) -> None:
+    async def ask_holiday(self, bot, brain=None) -> None:
         """17:00 the day before a public holiday: ask the admins whether college is closed."""
         from . import jobs
 
-        q = await asyncio.to_thread(bus.holiday_question, self.brain, jobs.now_local().date())
+        q = await asyncio.to_thread(bus.holiday_question, brain or self.brain.primary, jobs.now_local().date())
         if not q:
             return
         who, day, name = q
@@ -424,13 +434,13 @@ class TelegramBot:
         if not is_private(update) and "#" not in caption:
             return  # in class groups, admins save a file on purpose by adding a #hashtag to the caption
         chat_id = update.effective_chat.id if update.effective_chat else None
-        dup = await asyncio.to_thread(self.brain.store.find_duplicate, info.file_unique_id)
+        dup = await asyncio.to_thread(self.brain.find_duplicate, user, info.file_unique_id)
         sheet = bus.looks_like_sheet(caption, "")  # a #bus photo is read as a table, not as plain text
         body, ocr = ("", False) if dup else await self.read_text(context, info, chat_id, skip_ocr=sheet)
         data = self.last_data.pop(info.file_unique_id, None)
         replies = await asyncio.to_thread(self.brain.upload, user, info, caption, body, ocr, data)
         await self.render(update, context, replies)
-        saved = await asyncio.to_thread(self.brain.store.find_duplicate, info.file_unique_id)
+        saved = await asyncio.to_thread(self.brain.find_duplicate, user, info.file_unique_id)
         if saved and not dup:  # meaning-search vector in the background
             context.application.create_task(asyncio.to_thread(self.brain.after_upload, saved.id))
 
@@ -438,13 +448,14 @@ class TelegramBot:
         """Admins: read old photos/scans with AI and rebuild meaning search."""
         user = user_of(update)
         chat_id = update.effective_chat.id if update.effective_chat else None
-        if not await asyncio.to_thread(self.brain.is_top, user.id) or chat_id is None:
+        b = await asyncio.to_thread(self.brain.brain_for, user.id)
+        if b is None or not await asyncio.to_thread(b.is_top, user.id) or chat_id is None:
             await self.render(update, context, [Text("/reindex is for the owner and the dean.")])
             return
         if not self.brain.ai.enabled:
             await self.render(update, context, [Text("Add GEMINI_API_KEY first (see /aistatus).")])
             return
-        docs = await asyncio.to_thread(self.brain.store.all_docs, 0)
+        docs = await asyncio.to_thread(b.store.all_docs, 0)
         todo = [d for d in docs if not d.body and (d.kind == "photo" or d.mime.startswith("image/")
                                                     or d.file_name.lower().endswith(".pdf"))][:50]
         # seating PDFs saved before v3.1 were read without the page layout: read them again for hall/row/seat
@@ -458,23 +469,23 @@ class TelegramBot:
             body, ocr = await self.read_text(context, info, None)
             self.last_data.pop(info.file_unique_id, None)
             if body:
-                await asyncio.to_thread(self.brain.store.update_doc, d.id, body=body, ocr=ocr)
+                await asyncio.to_thread(b.store.update_doc, d.id, body=body, ocr=ocr)
                 read += 1
         if read:  # texts changed: embed those files again
             for d in todo:
-                fresh = await asyncio.to_thread(self.brain.store.get, d.id)
+                fresh = await asyncio.to_thread(b.store.get, d.id)
                 if fresh and fresh.body:
-                    await asyncio.to_thread(self.brain.finder.semantic.ensure, [fresh])
-                    await asyncio.to_thread(self.brain.asker.index_doc, fresh)
-        n = await asyncio.to_thread(self.brain.finder.semantic.backfill)
-        await asyncio.to_thread(self.brain.asker.backfill)
+                    await asyncio.to_thread(b.finder.semantic.ensure, [fresh])
+                    await asyncio.to_thread(b.asker.index_doc, fresh)
+        n = await asyncio.to_thread(b.finder.semantic.backfill)
+        await asyncio.to_thread(b.asker.backfill)
         await context.bot.send_message(chat_id, f"✅ Done. Read text from {read} file(s); added {n} file(s) to "
                                                 "meaning search. /aistatus shows the totals.")
 
     async def on_ask(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         q = " ".join(context.args or [])
         chat_id = update.effective_chat.id if update.effective_chat else None
-        if q and chat_id is not None and self.brain.asker.ready:
+        if q and chat_id is not None and self.brain.ai_ready:
             try:
                 await context.bot.send_chat_action(chat_id, "typing")
             except TelegramError:
@@ -550,25 +561,27 @@ class TelegramBot:
                     pass
             return False
 
-    async def run_job(self, bot, job) -> None:
+    async def run_job(self, bot, job, brain=None) -> None:
+        """One scheduled job for one college (the backup is the whole database)."""
         from . import jobs
 
+        brain = brain or self.brain.primary
         if job.name == "backup":
             await self.send_backup(bot, report_to=getattr(job, "report_to", 0))
             return
         if job.name == "holidayask":
-            await self.ask_holiday(bot)
+            await self.ask_holiday(bot, brain)
             return
         if job.name == "bus":
-            await self.send_bus(bot, force=True, report_to=getattr(job, "report_to", 0))
+            await self.send_bus(bot, force=True, report_to=getattr(job, "report_to", 0), brain=brain)
             return
         today = jobs.now_local().date()
         build = {"reminder": jobs.reminder_items, "report": jobs.report_items,
                  "busremind": jobs.bus_reminder_items}[job.name]
-        items = await asyncio.to_thread(build, self.brain, today)
+        items = await asyncio.to_thread(build, brain, today)
         if not items:
             return
-        owners = sorted(u for u in self.brain.s.owner_ids if u > 0)
+        owners = sorted(u for u in self.brain.s.owner_ids if u > 0) if brain is self.brain.primary else []
         if "tg" not in self.brain.outbox.senders:
             self.brain.outbox.register("tg", self.sender(bot))
         counts = await self.brain.outbox.deliver(items, None)
@@ -586,18 +599,22 @@ class TelegramBot:
 
         await asyncio.sleep(self.first_tick)
         while True:
-            try:
-                await self.send_bus(app.bot)  # a bus sheet album that finished arriving goes out now
-                for n in await asyncio.to_thread(self.brain.due_sends):  # seating plans / timetables, each their own
-                    await self.notify_bot(app.bot, n)
-                for job in await asyncio.to_thread(jobs.due, self.brain.store):
-                    await asyncio.to_thread(jobs.mark_done, self.brain.store, job)  # first, so it never repeats
-                    log.info("running scheduled job %s", job.name)
-                    await self.run_job(app.bot, job)
-            except asyncio.CancelledError:
-                raise
-            except Exception:  # noqa: BLE001 - a scheduled job must never take the bot down
-                log.exception("scheduled job failed")
+            primary = self.brain.primary
+            for b in await asyncio.to_thread(self.brain.brains):  # every college that isn't paused, one by one
+                try:
+                    await self.send_bus(app.bot, brain=b)  # a bus sheet album that finished arriving goes out now
+                    for n in await asyncio.to_thread(b.due_sends):  # seating plans / timetables, each their own
+                        await self.notify_bot(app.bot, n)
+                    for job in await asyncio.to_thread(jobs.due, b.store):
+                        await asyncio.to_thread(jobs.mark_done, b.store, job)  # first, so it never repeats
+                        if job.name == "backup" and b is not primary:
+                            continue  # one backup of the whole database is enough
+                        log.info("running scheduled job %s for college %s", job.name, b.cid)
+                        await self.run_job(app.bot, job, b)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - a scheduled job must never take the bot down
+                    log.exception("scheduled job failed (college %s)", b.cid)
             await asyncio.sleep(self.tick)
 
     async def post_shutdown(self, app: Application) -> None:

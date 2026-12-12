@@ -20,14 +20,30 @@ def code_of(replies) -> str:
     return txt.split("join ")[1].split("<")[0].strip()
 
 
+def datas(replies) -> list[str]:
+    return [b.data for r in replies for row in getattr(r, "buttons", []) or [] for b in row if b.data]
+
+
+def invite(brain, actor, args, name):
+    """v4: /invite asks the person's name (and a college admin's title), then shows a confirm card."""
+    out = brain.command(actor, "invite", args)
+    if "<b>name</b>" in alltext(out):
+        out = brain.text(actor, name)
+    if "iv:t:Dean" in datas(out):
+        out = brain.button(actor, "iv:t:Dean")
+    if "iv:ok" in datas(out):
+        out = brain.button(actor, "iv:ok")
+    return out
+
+
 def make_team(brain):
     """Owner invites a dean, the dean invites a CSE HOD, the HOD a 3rd year CSE-B teacher, the teacher a CR."""
     for actor, who, args in ((ADMIN, DEAN, "dean"), (DEAN, HOD, "hod CSE"), (HOD, TEACHER, "teacher 3rd year CSE-B"),
                              (TEACHER, CR, "cr 3rd year CSE-B")):
-        out = brain.command(actor, "invite", args)
-        assert "Invite for" in out[0].text, out[0].text
+        out = invite(brain, actor, args, who.name)
+        assert "Invite for" in alltext(out), alltext(out)
         joined = brain.text(who, f"join {code_of(out)}")
-        assert "You are now" in joined[0].text
+        assert "Welcome" in joined[0].text, joined[0].text
         assert isinstance(joined[1], Notify) and joined[1].user_ids == [actor.id]
 
 
@@ -85,13 +101,13 @@ def test_invites_chain_team_and_one_time_codes(brain):
     team = brain.command(ADMIN, "team", "")[0].text
     for name in ("Dean", "Hod", "Teacher", "Cr"):
         assert name in team
-    # an HOD can't invite for another department, a CR can't invite at all
-    assert "can't invite" in brain.command(HOD, "invite", "teacher 3rd year ECE-A")[0].text
-    assert "Only the owner" in brain.command(CR, "invite", "cr 3rd year CSE-B")[0].text
+    # an HOD can't invite for another department, a CR can only make student links
+    assert "can't invite" in alltext(invite(brain, HOD, "teacher 3rd year ECE-A", "Ravi"))
+    assert datas(brain.command(CR, "invite", "cr 3rd year CSE-B")) == ["iv:r:student", "iv:x"]
     # codes work once
-    out = brain.command(ADMIN, "invite", "cr 2nd year ADS-A")
+    out = invite(brain, ADMIN, "cr 2nd year ADS-A", "Xavier")
     code = code_of(out)
-    assert "You are now" in brain.start(User(30, "X"), f"inv_{code}")[0].text
+    assert "Welcome, <b>Xavier (ADS-A 2nd year CR)</b>" in brain.start(User(30, "X"), f"inv_{code}")[0].text
     assert "doesn't work" in brain.text(User(31, "Y"), f"join {code}")[0].text
     assert "doesn't work" in brain.text(User(31, "Y"), "join ZZZZZZZ")[0].text
 
@@ -299,15 +315,15 @@ def test_college_wide_tools_need_dean_or_owner(brain):
     assert "/alias" not in brain.admin_help(CR)[0].text and "/alias" in brain.admin_help(HOD)[0].text
 
 
-# ------------------------------------------------------------------ real-style seating tables (Jeppiaar ESE format)
-LAYOUT = """                                   JEPPIAAR UNIVERSITY
+# ------------------------------------------------------------------ real-style seating tables (a real university ESE format)
+LAYOUT = """                                   SAMPLE UNIVERSITY
 HALL NO - LECTURE HALL 8                    DATE: 30.11.2026 FN                 TOTAL NO. OF STUDENTS - 50
                                               BOARD
 S. NO    DOOR- ROW 1       S. NO        ROW 2         S. NO     MID- ROW 3       S. NO        ROW 5
    1   24JUCS187              8      25JUBCA154         15   24JUCS195             33   24JUCS222
    2   24JUCS188              9      25JUBCA155         16   24JUCS196             34   24JUCS224
                                                         22   24JUCS211             40   24JUCS233
-                                   JEPPIAAR UNIVERSITY
+                                   SAMPLE UNIVERSITY
 HALL NO - LECTURE HALL 9                    DATE: 30.11.2026 FN                 TOTAL NO. OF STUDENTS - 36
 S. NO    DOOR- ROW 1       S. NO        ROW 2         S. NO     MID- ROW 3       S. NO        ROW 5
    1   24JUCS238             10      24JUBCA130         19   24JUCS248             37   24JUTCS402

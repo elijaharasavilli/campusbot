@@ -7,7 +7,8 @@ Send this page (or a screenshot of your part) to the people who will use the bot
 ## 🎒 Students
 
 **Setup (once, 10 seconds)**
-1. Open the bot: Telegram `t.me/<bot username>`, or WhatsApp `<bot number>`. Say `hi`.
+1. Tap your class's **join link** (or scan the QR poster on the notice board). On WhatsApp, send `join CODE`.
+   No link? Ask your CR or class teacher.
 2. Send your **ID number** from your ID card, like `24JUCS224`.
 3. Tap your **section** (A, B, C…).
 
@@ -55,17 +56,22 @@ On WhatsApp: the bot replies for free. Alerts on WhatsApp only arrive if you mes
 
 ---
 
-## 🧑‍🏫 Staff: dean, HODs, class teachers, class reps
+## 🧑‍🏫 Staff: college admin, HODs, class teachers, class reps
 
-**Getting your role:** someone above you sends you an invite link. Open it (Telegram), or send `join CODE` to the
-bot (WhatsApp). The bot says "🎉 You are now …".
+**Getting your role:** someone above you sends you an invite link made for you, with your name. Open it
+(Telegram), or send `join CODE` to the bot (WhatsApp). The bot says "🎉 Welcome, Priya (CSE HOD)!".
 
 | You are | Your files go to | You can invite |
 |---|---|---|
-| 🏛 Dean | the whole college | HODs, class teachers, class reps |
-| 🧑‍🏫 HOD | your department (add `#all` for the whole college) | teachers and CRs of your department |
-| 👩‍🏫 Class teacher | your class, e.g. 3rd year CSE-B (add `#dept` for the department) | the CR of your class |
-| 🎓 Class rep | your class | nobody |
+| 🎓 College admin (Dean, Principal…) | the whole college | HODs, class teachers, class reps, students |
+| 🏛 HOD | your branch (add `#all` for the whole college) | class teachers, CRs and students of your branch |
+| 👩‍🏫 Class teacher | your class, e.g. CSE-B 1st year (add `#dept` for the branch) | the CR and students of your class |
+| 🙋 Class rep | your class | students of your class |
+
+**Bring your students in:** `/invite` → 🎒 Students gives a join link for your class (CRs and class teachers) or
+your branch / college. Students who join with a class link are put in that class: they only type their ID. 
+`/joinposter` makes a printable QR poster of it for the notice board. `/links` shows your links; turn one off any
+time (people who already joined stay).
 
 **Share a file**
 1. Send the file (PDF, photo, Word, PPT) to the bot with a caption, e.g. `CIA 1 timetable #tt`.
@@ -108,9 +114,11 @@ theirs); CRs of those classes can post to them.
 
 **How many of my students joined?** `/classstats` (by class, section and language).
 
-**Invite people:**
-`/invite hod CSE` · `/invite teacher 3rd year CSE-B` · `/invite cr 3rd year CSE-B`
-Each link works once, for 7 days. `/team` shows everyone.
+**Invite people:** `/invite`, then tap who: the bot asks their **name**, then (for an HOD) the **branch**, or (for a
+class teacher or CR) the **branch, year and section**, and shows "Invite Kumar (CSE-B 1st year class teacher)?".
+Tap ✅ and send them the link: it works once, for 7 days. Shortcut: `/invite teacher 1st year CSE-B`.
+`/team` shows everyone with their names; `/staffname 123456789 Kumar` renames someone below you.
+**People leave or change class:** `/remove 24JUCS224` (out of the college) · `/move 24JUCS224 2nd year CSE-B`.
 
 **Fix mistakes:** `/recent` lists files with numbers. `/rename 12 New title` · `/setcat 12 qb` · `/delete 12`
 (with undo) · `/restore 12`. Uploading the same title again replaces the old version.
@@ -124,7 +132,12 @@ You can only change files of your own class/department, or your own uploads.
 "are you sure?" first, and `/trash` brings back anything deleted in the last 30 days. Sending a file that's already
 saved (same name and size, or same text) asks before making a copy.
 
-## 👑 Owner and dean only
+## 🎓 College admin only
+
+- `/settings`: your college on one page (people, files, AI used today, ID letters, sections, branches, join code,
+  admins).
+- `/promote` once a year: every student moves up a year; final-year students graduate (no more class alerts).
+  `/years 4` sets how many years a course has.
 
 - `/autohide 60`: timetables, circulars and seating plans older than 60 days leave search (they stay in the menu,
   and a search that finds nothing newer still shows them as older files). `/autohide off` turns it off.
@@ -136,4 +149,19 @@ saved (same name and size, or same text) asks before making a copy.
 - `/broadcast message` to every user · `/stats` · `/aistatus` · `/reindex`
 - `/jobs`: the automatic jobs (7 PM exam reminders, Monday report, 2 AM backup). `/jobs run reminder` runs one now;
   `/jobs reminder 20:00` changes the time.
-- HODs, the dean and the owner can teach short forms: `/alias cd computer design`
+- HODs and the college admin can teach short forms: `/alias cd computer design`
+
+---
+
+## 👑 Owner and 🛡 trusted admins (every college)
+
+- `/colleges`: every college with its people, files, searches this week and AI used today; ↪️ go into one, ⏸ pause /
+  ▶️ resume it, and ✅ approve / ✖️ reject requests from people who asked to add their college (`/newcollege`).
+- `/go 2`: work inside college 2 (uploads, `/invite`, `/notice`, `/settings` are then for that college).
+- `/addcollege ABC Engineering College`, then `/invite` → 🎓 College admin (their name and title, e.g. Principal).
+- `/renamecollege 2 New name` · `/ailimit 2 500` (AI questions a day for that college; 0 = AI off) ·
+  `/pausecollege 2` · `/resumecollege 2`
+- Add `#allcolleges` to a caption to share one file with every college (only the owner and trusted admins can
+  change or delete it).
+- Owner only: `/invite` → 🛡 Trusted admin (up to 3) · `/trusted` lists them · `/untrust 123456789`.
+

@@ -425,7 +425,7 @@ def no_sheet_reminder(brain, today: date) -> list[tuple[int, str, None]]:
     from datetime import UTC, time
 
     since = datetime.combine(today - timedelta(days=14), time(0), UTC)
-    who = brain.store.bus_posters(since) | {u for u in brain.s.owner_ids if u > 0}
+    who = brain.store.bus_posters(since) | set(brain.top_ids())
     text = ("🚌 Today's bus sheet isn't posted yet. Send the photos with <code>#bus</code>, or if there's no college "
             "bus today send <code>/nobus</code>.")
     return [(uid, text, None) for uid in sorted(who)]
@@ -440,7 +440,7 @@ def holiday_question(brain, today: date) -> tuple[list[int], str, str] | None:
     from datetime import UTC, time
 
     since = datetime.combine(today - timedelta(days=30), time(0), UTC)
-    who = brain.store.bus_posters(since) | {u for u in brain.s.owner_ids if u > 0}
+    who = brain.store.bus_posters(since) | set(brain.top_ids())
     return sorted(who), tomorrow.isoformat(), name
 
 

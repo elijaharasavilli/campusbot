@@ -7,3 +7,4 @@ starlette==1.10.0
 uvicorn==0.56.0
 numpy>=1.26,<3
 pillow>=11,<14
+qrcode==8.2

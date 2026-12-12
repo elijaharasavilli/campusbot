@@ -6,7 +6,7 @@ import logging
 import sys
 
 from . import __version__, config
-from .core import Brain
+from .hub import Hub
 from .store import Store
 
 
@@ -26,10 +26,10 @@ def main() -> int:
     if s.webhook_url and s.database_url.startswith("sqlite"):
         logging.warning("Cloud mode with a SQLite file: data is lost on every redeploy. Set DATABASE_URL (Neon).")
     store = Store(s.database_url)
-    brain = Brain(s, store)
+    brain = Hub(s, store)  # v4: one bot, many colleges (each college sees only its own files and people)
     where = "Postgres" if s.database_url.startswith("postgresql") else "SQLite file campusbot.db"
-    logging.info("CampusBot %s for %s · database: %s · admins: %s", __version__, s.college, where,
-                 ", ".join(map(str, sorted(s.owner_ids))))
+    logging.info("CampusBot %s · %d college(s) · database: %s · owner: %s", __version__, len(brain.colleges()),
+                 where, ", ".join(map(str, sorted(s.owner_ids))))
     from .telegram_app import run_polling, run_webhook
 
     if s.whatsapp.enabled and not s.webhook_url:

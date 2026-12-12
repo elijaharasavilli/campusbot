@@ -1,7 +1,9 @@
-"""Who can do what.
+"""Who can do what (v4: one bot, many colleges).
 
-  owner    from ADMIN_IDS: everything, can give anyone any role
-  dean     whole college: upload for everyone, delete anything, invite HODs/teachers/CRs
+  owner    from ADMIN_IDS: everything, in every college; the only one who can add or remove trusted admins
+  trusted  🛡 trusted admin (at most 3, added by the owner): manages every college, invites college admins and below
+  dean     🎓 college admin (titled Dean, Principal…): whole college: upload for everyone, delete anything,
+           invite HODs/teachers/CRs/students
   hod      one department: upload for the department, manage its files, invite teachers/CRs of the department
   teacher  one class: upload for the class, manage the class's files, invite CRs of the class
   cr       one class: upload for the class, delete only their own uploads
@@ -17,16 +19,45 @@ from dataclasses import dataclass
 from .ids import Klass
 
 ROLES = ("dean", "hod", "teacher", "cr")
-RANK = {"owner": 0, "dean": 1, "hod": 2, "teacher": 3, "cr": 4}
-TITLE = {"owner": "👑 Owner", "dean": "🎓 Dean", "hod": "🏛 HOD", "teacher": "👩‍🏫 Class teacher", "cr": "🙋 CR"}
+RANK = {"owner": 0, "trusted": 0, "dean": 1, "hod": 2, "teacher": 3, "cr": 4}
+TITLE = {"owner": "👑 Owner", "trusted": "🛡 Trusted admin", "dean": "🎓 Dean", "hod": "🏛 HOD",
+         "teacher": "👩‍🏫 Class teacher", "cr": "🙋 CR"}
+PLATFORM = ("owner", "trusted")  # every college
+TOP = ("owner", "trusted", "dean")  # a whole college
+MAX_TRUSTED = 3
+ADMIN_TITLES = ("Dean", "Principal", "Director", "Admin")  # what a college admin is called (or their own words)
+
+
+def ordinal(n: int) -> str:
+    return f"{n}{'st' if n == 1 else 'nd' if n == 2 else 'rd' if n == 3 else 'th'}"
 
 
 @dataclass(frozen=True)
 class Role:
-    name: str  # owner | dean | hod | teacher | cr
+    name: str  # owner | trusted | dean | hod | teacher | cr
     dept: str = ""
     year: int = 0
     section: str = ""
+    person: str = ""  # their name: "Rohit"
+    label: str = ""  # a college admin's title: "Dean", "Principal"
+
+    @property
+    def job(self) -> str:
+        """What they are, in words: 'Dean', 'CSE HOD', 'CSE-B 1st year class teacher', 'CSE-A 1st year CR'."""
+        if self.name == "dean":
+            return self.label or "College admin"
+        if self.name in ("owner", "trusted"):
+            return {"owner": "Owner", "trusted": "Trusted admin"}[self.name]
+        if self.name == "hod":
+            return f"{self.dept} HOD" if self.dept else "HOD"
+        cls = f"{self.dept}-{self.section}" if self.section else self.dept
+        yr = f" {ordinal(self.year)} year" if self.year else ""
+        return f"{cls}{yr} {'class teacher' if self.name == 'teacher' else 'CR'}".strip()
+
+    @property
+    def display(self) -> str:
+        """'Rohit (Dean)', 'Priya (CSE HOD)'; just the job when no name is known."""
+        return f"{self.person} ({self.job})" if self.person else self.job
 
     @property
     def klass(self) -> Klass | None:
@@ -34,7 +65,7 @@ class Role:
 
     @property
     def scope_label(self) -> str:
-        if self.name in ("owner", "dean"):
+        if self.name in TOP:
             return "whole college"
         k = self.klass
         if self.name == "hod" and k:
@@ -43,11 +74,14 @@ class Role:
 
     @property
     def title(self) -> str:
-        return f"{TITLE[self.name]}" + ("" if self.name in ("owner", "dean") else f" · {self.scope_label}")
+        emoji = TITLE[self.name].split(" ", 1)[0]
+        if self.person or self.label:
+            return f"{emoji} {self.display}"
+        return f"{TITLE[self.name]}" + ("" if self.name in TOP else f" · {self.scope_label}")
 
     def audience(self) -> str:
         """Who an upload is for, by default."""
-        if self.name in ("owner", "dean") or not self.dept:
+        if self.name in TOP or not self.dept:
             return ""
         if self.name == "hod" or not self.year:
             return f"dept:{self.dept}"
@@ -59,20 +93,29 @@ def needs_scope(role: str) -> str:
     return {"dean": "", "hod": "dept", "teacher": "class", "cr": "class"}.get(role, "")
 
 
+INVITES = {  # who may invite whom (students always come in with a class, a department or the whole college)
+    "owner": ("dean", "hod", "teacher", "cr", "student"),
+    "trusted": ("dean", "hod", "teacher", "cr", "student"),
+    "dean": ("hod", "teacher", "cr", "student"),
+    "hod": ("teacher", "cr", "student"),
+    "teacher": ("cr", "student"),
+    "cr": ("student",),
+}
+
+
 def can_assign(actor: Role, role: str, target: Klass | None) -> bool:
-    """May `actor` give `role` (with scope `target`) to someone?"""
-    if role not in ROLES:
+    """May `actor` give `role` (with scope `target`) to someone? role 'student' = a student join link."""
+    if role not in (*ROLES, "student") or role not in INVITES.get(actor.name, ()):
         return False
-    if actor.name == "owner":
+    if actor.name in TOP:
         return True
-    if actor.name == "dean":
-        return role in ("hod", "teacher", "cr")
     if actor.name == "hod":
-        return role in ("teacher", "cr") and target is not None and target.dept == actor.dept
+        return target is not None and target.dept == actor.dept
+    same_class = target is not None and (target.dept, target.year, target.section) == \
+        (actor.dept, actor.year, actor.section)
     if actor.name == "teacher":
-        return role == "cr" and target is not None and (target.dept, target.year, target.section) == \
-            (actor.dept, actor.year, actor.section)
-    return False
+        return same_class
+    return actor.name == "cr" and same_class
 
 
 def atoms(audience: str) -> list[str]:
@@ -151,7 +194,7 @@ def in_audience(audience: str, branch: str, year: int, section: str) -> bool:
 
 def can_post_to(actor: Role, audience: str) -> bool:
     """May `actor` upload/notice for this (combined) audience? Their own class must be part of it."""
-    if actor.name in ("owner", "dean"):
+    if actor.name in TOP:
         return True
     for x in atoms(audience):
         kind, dept, year, sec = parse_audience(x)
@@ -164,7 +207,7 @@ def can_post_to(actor: Role, audience: str) -> bool:
 
 def can_manage(actor: Role, doc_audience: str, uploaded_by: int, actor_id: int) -> bool:
     """May `actor` rename/delete/re-categorise a file?"""
-    if actor.name in ("owner", "dean"):
+    if actor.name in TOP:
         return True
     if uploaded_by == actor_id:
         return True

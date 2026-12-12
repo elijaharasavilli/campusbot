@@ -2,16 +2,17 @@
 
 # CampusBot
 
-**Every college file, one search away, on Telegram and WhatsApp, in English, தமிழ், తెలుగు and हिन्दी.**
-The dean, HODs, class teachers and class reps upload question banks, seating plans, timetables, notes and notices
-once. Students type a word like `cd qb` (in any of the four languages) and get the file, and every student is told
-their own exam room, without asking anyone in a group.
+**Every college file, one search away, on Telegram and WhatsApp. One bot, many colleges.**
+Each college's admin, HODs, class teachers and class reps upload question banks, seating plans, timetables, notes
+and notices once. Students type a word like `cd qb` (or Tenglish, Tanglish, Hinglish) and get the file, and every
+student is told their own exam room and bus, without asking anyone in a group. Every college sees only its own files
+and people.
 
 [![CI](https://github.com/elijaharasavilli/campusbot/actions/workflows/ci.yml/badge.svg)](https://github.com/elijaharasavilli/campusbot/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-0b0b0c?logo=python&logoColor=C6F432)
 ![Telegram](https://img.shields.io/badge/Telegram-bot-C6F432?labelColor=0b0b0c&logo=telegram)
 ![WhatsApp](https://img.shields.io/badge/WhatsApp-Cloud%20API-C6F432?labelColor=0b0b0c&logo=whatsapp)
-![Tests](https://img.shields.io/badge/tests-222%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-242%20passing-C6F432?labelColor=0b0b0c)
 ![Search](https://img.shields.io/badge/search%20benchmark-29%2F30%20without%20AI-C6F432?labelColor=0b0b0c)
 ![Cost](https://img.shields.io/badge/running%20cost-%E2%82%B90-C6F432?labelColor=0b0b0c)
 
@@ -81,18 +82,45 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
   there, it says so and tells the admins.
 - 🔔 **Alerts** for new files and updated versions. 👥 Works in class groups with `/find cn qb`.
 
-**For staff: four roles, set up with invite links**
+**Many colleges, one bot (v4)**
 
-| Role | Who | Their uploads go to | Can invite |
-|---|---|---|---|
-| 👑 Owner | you (`ADMIN_IDS`) | anyone | anyone, any role |
-| 🏛 Dean | dean | the whole college | HODs, teachers, CRs |
-| 🧑‍🏫 HOD | head of a department | their department (`#all` for everyone) | teachers and CRs of their department |
-| 👩‍🏫 Class teacher | one class, e.g. 3rd year CSE-B | their class (`#dept` for the department) | the CR of their class |
-| 🎓 Class rep | one class | their class | nobody |
+```
+👑 Owner (you)  ── only you add or remove trusted admins
+ └─ 🛡 Trusted admins (up to 3) ── every college: approve new colleges, AI limits, pause, /colleges
+     ├─ 🏫 College A ── 🎓 College admin "Rohit (Dean)"
+     │                   ├─ 🏛 HOD "Priya (CSE HOD)"
+     │                   │   ├─ 👩‍🏫 Class teacher "Kumar (CSE-B 1st year class teacher)"
+     │                   │   │   └─ 🙋 CR "Asha (CSE-B 1st year CR)" ── students of CSE-B 1st year
+     └─ 🏫 College B ── 🎓 College admin … (the same tree; nothing crosses between colleges)
+```
 
-- ✉️ `/invite teacher 3rd year CSE-B` gives a one-time link (7 days). The person opens it (Telegram) or sends
-  `join CODE` (WhatsApp) and gets the role. The owner can also give anyone a role by ID: `/setrole 24JUCS224 cr 3rd year CSE-B`.
+- 🧱 **Walls between colleges:** every database read is filtered by college and every write is stamped with it
+  (`Store.scoped(college)`), so search, Ask mode, Popular, Latest, seats, buses, exams, notices, requests and stats
+  never see another college. Tests try to break the wall (search, delete by number, notices, Ask passages).
+- 🚪 **Joining:** a student taps their college's (or class's) join link, scans its QR poster, or types
+  `join CODE` (WhatsApp). A class link puts them straight into their class, so they only type their ID.
+  Someone without a code can ask to add their college (`/newcollege`); the owner or a trusted admin approves it,
+  and the person becomes its college admin.
+- 🌍 **Files for every college** (`#allcolleges`), a **daily AI limit per college** (`/ailimit 2 500`), **pause** a
+  college without deleting anything, and a **dashboard** (`/colleges`: people, files, searches, AI used today).
+
+**For staff: named roles, set up with invite links**
+
+| Role | Their uploads go to | Can invite |
+|---|---|---|
+| 👑 Owner (`ADMIN_IDS`) | anyone, any college | trusted admins, college admins and everyone below |
+| 🛡 Trusted admin (≤ 3) | anyone, any college | college admins and everyone below |
+| 🎓 College admin (Dean, Principal…) | the whole college | HODs, class teachers, CRs, students |
+| 🏛 HOD | their branch (`#all` for everyone) | class teachers, CRs and students of their branch |
+| 👩‍🏫 Class teacher | their class (`#dept` for the branch) | the CR and students of their class |
+| 🙋 Class rep | their class | students of their class |
+
+- ✉️ `/invite` asks step by step: the role, the person's **name**, then a college admin's **title** (Dean, Principal,
+  Director…), an HOD's **branch**, or a class teacher's / CR's **branch, year and section**. Staff links work once
+  for 7 days; the bot warns if a class already has a class teacher. Names show everywhere: "Uploaded by Kumar
+  (CSE-B 1st year class teacher)". `/staffname`, `/team`, `/remove`, `/move`, `/promote` (new academic year).
+- 🎒 Student join links (whole college, a branch or a class) work for everyone until turned off (`/links`), and
+  `/joinposter` makes a printable QR poster for one.
 - 📣 Every upload card has **Send to 3rd year CSE-B (64)**, and `/notice CIA 1 postponed to Monday` sends a text
   notice. **The AI translates it into each student's language** (Tamil, Telugu, Hindi, English) with the original
   underneath, on Telegram or WhatsApp.
@@ -179,6 +207,9 @@ flowchart LR
   A --> X[extract.py<br/>PDF/DOCX/PPTX/XLSX text]
 ```
 
+- **One Brain per college, behind a Hub.** The Hub routes each message to the Brain of the person's college; that
+  Brain's store is the same database seen through `Store.scoped(college)`. A college that's paused, or a person who
+  hasn't joined one yet, never reaches a Brain.
 - **The Brain knows nothing about Telegram or WhatsApp.** It returns plain replies (text, buttons, files,
   per-person notifications). Each adapter turns them into its app's format (WhatsApp gets reply buttons or a list,
   `*bold*` instead of HTML).
@@ -208,7 +239,7 @@ python -m campusbot
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                    # 222 tests on SQLite
+pytest                                    # 242 tests on SQLite
 CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
 ```
 
@@ -227,6 +258,11 @@ The tests cover:
 - scheduled jobs: exam calendar reading, evening reminders, weekly reports, backup + restore (SQLite and Postgres),
   the scheduler's once-per-day rule, and cloud mode running the start-up work
 - the four languages (every text exists in all four, replies follow the message language)
+- **v4, many colleges:** the wall between colleges (search, delete by number, notices, Ask passages, stats), the
+  invite wizard (names, titles, branches, classes, the duplicate-teacher warning), one-time and expiring staff links,
+  class links, trusted admins (owner only, at most 3), new-college requests, pause, the daily AI limit, promote /
+  remove / move, the QR poster, files for every college, the scheduler running every college with one backup, and
+  upgrading a real v3.7 database (and a v3.7 backup) into the first college on SQLite and Postgres
 - the WhatsApp adapter against a fake Meta Graph API: signatures, buttons and lists, the file bridge, the 24 h rule
 - profiles, new versions, learning from taps, and student view
 - upgrading an old database

@@ -319,3 +319,35 @@ def test_voice_note_is_transcribed_then_searched(wa):
     run(bot.handle({**voice, "id": "v2"}, "Asha"))
     assert heard and heard[0][1] == "audio/ogg"
     assert "Vinnadi" in graph.texts() and "quantum physics" in graph.texts()
+
+
+def test_whatsapp_through_the_hub_strangers_join_by_code_and_get_a_poster(settings, store):
+    """v4: a WhatsApp user without a college types the join code; a CR gets the QR poster as a picture."""
+    from campusbot.hub import Hub
+
+    s = replace(settings, owner_ids=frozenset({1}),
+                whatsapp=WhatsAppConfig("tok", "PNID", "verify-me", SECRET, api_base="https://graph.test/v23.0"))
+    hub = Hub(s, store)
+    graph = FakeGraph()
+    bot = WhatsAppBot(hub, FakeTG(), httpx.AsyncClient(transport=httpx.MockTransport(graph)))
+    hub.outbox.register("wa", bot.sender())
+    from campusbot.core import User
+
+    out = hub.command(User(1, "Owner"), "invite", "student")
+    out = hub.button(User(1, "Owner"), "iv:b:_all")
+    import re
+
+    code = re.search(r"join ([A-Z0-9]{8})", out[0].text).group(1)
+    from campusbot.core import SendPhoto
+
+    async def go():
+        await bot.handle(text_msg("hi"), "Asha")
+        assert "join your college" in graph.texts().lower()
+        graph.sent.clear()
+        await bot.handle(text_msg(f"join {code}", mid="j1"), "Asha")
+        assert "Welcome" in graph.texts()
+        graph.sent.clear()
+        await bot.render(User(UID, "Asha"), [SendPhoto(b"\x89PNG fake", "Join poster")])
+        assert '"type": "image"' in graph.texts() and "Join poster" in graph.texts()
+    run(go())
+    assert hub.college_of(UID) == 1
