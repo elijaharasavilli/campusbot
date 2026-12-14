@@ -226,7 +226,8 @@ def test_scheduler_tick(brain, monkeypatch):
     app = type("App", (), {"bot": None})()
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(tb.scheduler(app))
-    assert sorted(ran) == ["backup", "holidayask", "reminder", "report"]  # Monday 19:10 (busremind's window is over)
+    # Monday 19:10 (busremind's window is over; brief is mornings only; feecheck is Wed/Sat; feereport Saturday)
+    assert sorted(ran) == ["backup", "calendar", "feeafter", "feeask", "feeremind", "holidayask", "reminder", "report"]
     assert brain.store.get_setting("job_runs")["reminder"] == "2026-12-07"
 
 

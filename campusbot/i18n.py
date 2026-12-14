@@ -297,16 +297,20 @@ T: dict[str, dict[str, str]] = {
               "Any language is fine.\n🪑 Type your ID to find your exam seat (/myseat).\n📅 /myexams your coming exams.\n🚌 /mybus today's bus (type <code>bus</code>).\n🤖 /ask a question about the notes.\n"
               "🆕 /latest newest files · 🔔 /alerts class alerts on/off · 🪪 /myid change your ID\n"
               "⭐ /myfiles your saved files (tap ⭐ Save under any file) · 🔁 type <code>cn repeated questions</code> "
-              "for questions that came again and again in previous papers",
+              "for questions that came again and again in previous papers\n"
+              "📚 <code>today</code> / <code>tomorrow</code> your classes (/timetable your class timetable) · "
+              "🌅 /brief a 7:30 morning message with your day\n"
+              "📅 <code>is tomorrow holiday</code> · <code>cia eppudu</code> · /holidays · /schedule the college calendar"
+              "\n💰 /fee your fee status",
         "ta": "<b>பயன்படுத்தும் முறை</b>\n🔎 தேவையானதைத் தட்டச்சு செய்யுங்கள்: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
               "எந்த மொழியும் பரவாயில்லை.\n🪑 தேர்வு இருக்கைக்கு உங்கள் ID-ஐ அனுப்புங்கள் (/myseat).\n📅 /myexams உங்கள் வரும் தேர்வுகள்.\n🚌 /mybus இன்றைய பஸ் (<code>bus</code> என தட்டச்சு).\n🤖 /ask குறிப்புகளைப் பற்றி கேளுங்கள்.\n"
-              "🆕 /latest புதிய கோப்புகள் · 🔔 /alerts அறிவிப்புகள் · 🪪 /myid ID மாற்ற",
+              "🆕 /latest புதிய கோப்புகள் · 🔔 /alerts அறிவிப்புகள் · 🪪 /myid ID மாற்ற · 📚 /today · /tomorrow · 📅 /schedule · /holidays · 💰 /fee · 🌅 /brief",
         "te": "<b>ఎలా వాడాలి</b>\n🔎 కావలసింది టైప్ చేయండి: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>. "
               "ఏ భాష అయినా పర్వాలేదు.\n🪑 పరీక్ష సీటు కోసం మీ ID పంపండి (/myseat).\n📅 /myexams మీ రాబోయే పరీక్షలు.\n🚌 /mybus ఈరోజు బస్ (<code>bus</code> అని టైప్).\n🤖 /ask నోట్స్ గురించి అడగండి.\n"
-              "🆕 /latest కొత్త ఫైళ్లు · 🔔 /alerts అలర్ట్‌లు · 🪪 /myid ID మార్చండి",
+              "🆕 /latest కొత్త ఫైళ్లు · 🔔 /alerts అలర్ట్‌లు · 🪪 /myid ID మార్చండి · 📚 /today · /tomorrow · 📅 /schedule · /holidays · 💰 /fee · 🌅 /brief",
         "hi": "<b>कैसे इस्तेमाल करें</b>\n🔎 जो चाहिए लिखें: <code>cn qb</code>, <code>dbms unit 3</code>, <code>cia 1 seating</code>। "
               "कोई भी भाषा चलेगी।\n🪑 परीक्षा सीट के लिए अपना ID भेजें (/myseat)।\n📅 /myexams आपकी आने वाली परीक्षाएँ।\n🚌 /mybus आज की बस (<code>bus</code> लिखें)।\n🤖 /ask नोट्स के बारे में पूछें।\n"
-              "🆕 /latest नई फ़ाइलें · 🔔 /alerts अलर्ट · 🪪 /myid ID बदलें",
+              "🆕 /latest नई फ़ाइलें · 🔔 /alerts अलर्ट · 🪪 /myid ID बदलें · 📚 /today · /tomorrow · 📅 /schedule · /holidays · 💰 /fee · 🌅 /brief",
     },
     "expired": {"en": "That button is out of date.", "ta": "அந்த பொத்தான் பழையது.", "te": "ఆ బటన్ పాతది.", "hi": "यह बटन पुराना है।"},
     # ---- v3.5
@@ -429,4 +433,50 @@ T.update({  # ---- v4: many colleges
         "tal": "🧠 Inniku unga college oda AI limit mudinjiduchu. Search innum work aagum. Naalaiku try pannunga.",
         "hil": "🧠 Aaj aapke college ki AI limit khatam ho gayi. Search abhi bhi chalega. Kal try karo.",
     },
+})
+
+
+T.update({  # ---- v4.1: fee reminders
+    "fee_btn_paid": {"en": "✅ I paid", "tel": "✅ Kattesanu", "tal": "✅ Kattiten", "hil": "✅ Bhar diya"},
+    "fee_btn_pending": {"en": "⏳ Pending", "tel": "⏳ Inka kattaledu", "tal": "⏳ Innum kattala", "hil": "⏳ Abhi baaki hai"},
+    "fee_ask": {"en": "💰 <b>{fee}</b>: due <b>{due}</b>.\nHave you paid it?",
+                "tel": "💰 <b>{fee}</b>: last date <b>{due}</b>.\nMeeru kattesara?",
+                "tal": "💰 <b>{fee}</b>: last date <b>{due}</b>.\nNeenga kattiteengala?",
+                "hil": "💰 <b>{fee}</b>: last date <b>{due}</b>.\nKya aapne bhar diya?"},
+    "fee_remind": {"en": "💰 Your <b>{fee}</b> is pending. Due <b>{due}</b>.",
+                   "tel": "💰 Mee <b>{fee}</b> inka pending undi. Last date <b>{due}</b>.",
+                   "tal": "💰 Unga <b>{fee}</b> innum pending la iruku. Last date <b>{due}</b>.",
+                   "hil": "💰 Aapki <b>{fee}</b> abhi pending hai. Last date <b>{due}</b>."},
+    "fee_last": {"en": "⚠️ Today is the last day to pay <b>{fee}</b>.",
+                 "tel": "⚠️ <b>{fee}</b> kattadaniki ivale last day.",
+                 "tal": "⚠️ <b>{fee}</b> katta indha naal dhaan last day.",
+                 "hil": "⚠️ <b>{fee}</b> bharne ka aaj last day hai."},
+    "fee_late": {"en": "💰 Your <b>{fee}</b> is still pending (the deadline was {due}). Please pay soon.",
+                 "tel": "💰 Mee <b>{fee}</b> inka pending undi (last date {due} ayipoyindi). Twaraga kattandi.",
+                 "tal": "💰 Unga <b>{fee}</b> innum pending (last date {due} mudinjiduchu). Seekiram kattunga.",
+                 "hil": "💰 Aapki <b>{fee}</b> abhi bhi pending hai (last date {due} nikal gayi). Jaldi bhariye."},
+    "fee_pending_ok": {"en": "⏳ OK. I'll remind you every day at 6 PM until you've paid (due {due}). Tap ✅ once you pay.",
+                       "tel": "⏳ Sare. Meeru kattevaraku roju 6 PM ki gurthu chestanu (last date {due}). Kattaka ✅ tap cheyandi.",
+                       "tal": "⏳ Sari. Neenga kattura varaikum dhinamum 6 PM ku nyabagam paduthuren (last date {due}). Kattina apram ✅ tap pannunga.",
+                       "hil": "⏳ Theek hai. Jab tak aap nahi bharte, roz 6 PM ko yaad dilaunga (last date {due}). Bharne ke baad ✅ tap karo."},
+    "fee_claimed": {"en": "🧾 Thanks! No more reminders. Your class teacher will check it (on Wednesday or Saturday).\n\nIf you like, send the receipt photo or type the transaction ID now: it helps your teacher check faster.",
+                    "tel": "🧾 Thanks! Ika reminders raavu. Mee class teacher check chestaru (Wednesday leda Saturday).\n\nKavalante receipt photo pampandi leda transaction ID type cheyandi: teacher ki twaraga check avutundi.",
+                    "tal": "🧾 Thanks! Ini reminders varaadhu. Unga class teacher check pannuvaanga (Wednesday illa Saturday).\n\nVenumna receipt photo anuppunga illa transaction ID type pannunga: teacher ku seekiram check aagum.",
+                    "hil": "🧾 Thanks! Ab reminders nahi aayenge. Aapke class teacher check karenge (Wednesday ya Saturday).\n\nChaho to receipt photo bhejo ya transaction ID type karo: teacher jaldi check kar payenge."},
+    "fee_proof_ok": {"en": "🧾 Got it, your class teacher will see it.", "tel": "🧾 Vachindi, mee class teacher chustaru.",
+                     "tal": "🧾 Kidaichiduchu, unga class teacher paapaanga.", "hil": "🧾 Mil gaya, aapke class teacher dekhenge."},
+    "fee_already_paid": {"en": "✅ Your class teacher already confirmed this fee. Nothing to do.",
+                         "tel": "✅ Mee class teacher already confirm chesaru. Emi cheyakkarledu.",
+                         "tal": "✅ Unga class teacher already confirm pannitaanga. Onnum panna vendaam.",
+                         "hil": "✅ Aapke class teacher ne pehle hi confirm kar diya. Kuch karne ki zarurat nahi."},
+    "fee_confirmed": {"en": "✅ Your class teacher confirmed your <b>{fee}</b> payment. Thank you!",
+                      "tel": "✅ Mee <b>{fee}</b> payment ni class teacher confirm chesaru. Thank you!",
+                      "tal": "✅ Unga <b>{fee}</b> payment ah class teacher confirm pannitaanga. Thank you!",
+                      "hil": "✅ Aapke class teacher ne <b>{fee}</b> payment confirm kar diya. Thank you!"},
+    "fee_rejected": {"en": "❌ Your class teacher couldn't find your <b>{fee}</b> payment. Please pay, or talk to them. I'll remind you every day from tomorrow.",
+                     "tel": "❌ Mee <b>{fee}</b> payment class teacher ki dorakaledu. Dayachesi kattandi leda vallatho matladandi. Repatinunchi roju gurthu chestanu.",
+                     "tal": "❌ Unga <b>{fee}</b> payment ah class teacher ku kandupidikka mudiyala. Kattunga illa avangakitta pesunga. Naalaila irundhu dhinamum nyabagam paduthuren.",
+                     "hil": "❌ Aapke class teacher ko <b>{fee}</b> payment nahi mili. Bhar do, ya unse baat karo. Kal se roz yaad dilaunga."},
+    "fee_none": {"en": "💰 No fee is due right now.", "tel": "💰 Ippudu emi fee due ledu.", "tal": "💰 Ippo endha fee um due illa.",
+                 "hil": "💰 Abhi koi fee due nahi hai."},
 })

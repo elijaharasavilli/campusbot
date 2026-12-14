@@ -43,6 +43,21 @@ class Notify:
 
 
 @dataclass
+class WithButtons:
+    """v4.1: put this where a notification's file goes to send a message with buttons (approve / paid / not paid).
+    WhatsApp sends the text only."""
+
+    buttons: list[list[Button]]
+
+
+@dataclass
+class ReceiptPhoto:
+    """v4.1: a photo already on Telegram (a fee receipt a student sent), shown to their class teacher."""
+
+    receipt_file_id: str
+
+
+@dataclass
 class PersonalNotify:
     """A different message per person (their language, their own seat…): [(user id, text, file or None)]."""
 

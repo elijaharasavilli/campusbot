@@ -40,6 +40,7 @@ from .core import (
     Text,
     Toast,
     User,
+    WithButtons,
     split_commands,
 )
 from .extract import extract
@@ -48,7 +49,7 @@ log = logging.getLogger("campusbot")
 
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 MAX_DOWNLOAD = 20 * 1024 * 1024  # bots can download files up to 20 MB (bigger files are still saved)
-TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md")
+TEXT_TYPES = (".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".csv", ".md", ".json")
 ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "setcat", "broadcast",
                   "addadmin", "removeadmin", "admins", "alias", "unalias", "aliases", "forget", "aistatus",
                   "studentview", "invite", "setrole", "removerole", "team", "notice", "deptcode", "exams", "sections",
@@ -56,7 +57,13 @@ ADMIN_COMMANDS = ["stats", "missing", "recent", "delete", "restore", "rename", "
                   # v4: people, links, the college page, and the platform (many colleges)
                   "staffname", "links", "joinposter", "poster", "qr", "remove", "kick", "move", "promote", "settings",
                   "college", "years", "colleges", "go", "switch", "addcollege", "renamecollege", "ailimit",
-                  "pausecollege", "resumecollege", "trusted", "untrust", "newcollege", "join"]
+                  "pausecollege", "resumecollege", "trusted", "untrust", "newcollege", "join",
+                  # v4.1: class lists
+                  "roster", "classlist", "notjoined"]
+
+
+STUDENT_COMMANDS = ["today", "tomorrow", "timetable", "schedule", "calendar", "holidays", "fee", "fees", "brief",
+                    "morning"]  # v4.1
 
 
 # --------------------------------------------------------------------------- helpers
@@ -230,6 +237,12 @@ class TelegramBot:
                 try:
                     if isinstance(doc, BusPhoto):  # today's bus: the person's row cut out of the sheet as proof
                         await self.send_bus_photo(bot, uid, text, doc)
+                    elif hasattr(doc, "receipt_file_id"):  # v4.1: a fee receipt, for the class teacher
+                        await bot.send_photo(uid, photo=doc.receipt_file_id, caption=fit_html(text, 1024),
+                                             parse_mode=ParseMode.HTML)
+                    elif isinstance(doc, WithButtons):  # v4.1: approve / paid buttons for one person
+                        await bot.send_message(uid, fit_html(text, 4096), parse_mode=ParseMode.HTML,
+                                               reply_markup=markup(doc.buttons), link_preview_options=NO_PREVIEW)
                     elif doc is not None:
                         await send_file(bot, uid, doc, fit_html(f"{text}\n\n{self.brain.caption(doc)}", 1024))
                     else:
@@ -534,6 +547,14 @@ class TelegramBot:
     async def on_mybus(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self.render(update, context, await asyncio.to_thread(self.brain.mybus, user_of(update)))
 
+    async def on_student_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        msg = update.effective_message
+        if not msg or not msg.text:
+            return
+        name, _, arg = msg.text.lstrip("/").partition(" ")
+        name = name.split("@")[0].lower()
+        await self.render(update, context, await asyncio.to_thread(self.brain.student_command, user_of(update), name, arg))
+
     async def on_myexams(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await self.render(update, context, await asyncio.to_thread(self.brain.myexams, user_of(update)))
 
@@ -576,8 +597,7 @@ class TelegramBot:
             await self.send_bus(bot, force=True, report_to=getattr(job, "report_to", 0), brain=brain)
             return
         today = jobs.now_local().date()
-        build = {"reminder": jobs.reminder_items, "report": jobs.report_items,
-                 "busremind": jobs.bus_reminder_items}[job.name]
+        build = jobs.BUILDERS[job.name]
         items = await asyncio.to_thread(build, brain, today)
         if not items:
             return
@@ -658,6 +678,10 @@ class TelegramBot:
                 BotCommand("lang", "Reply language: Tenglish, Tanglish, Hinglish, English"),
                 BotCommand("myfiles", "My saved files"), BotCommand("repeated", "Repeated questions: /repeated cn"),
                 BotCommand("alerts", "Class alerts on/off"), BotCommand("myid", "My ID number"),
+                BotCommand("today", "My classes today"), BotCommand("tomorrow", "My classes tomorrow"),
+                BotCommand("timetable", "My class timetable"), BotCommand("schedule", "College calendar"),
+                BotCommand("holidays", "Coming holidays"), BotCommand("fee", "My fee status"),
+                BotCommand("brief", "Morning brief on/off"),
                 BotCommand("find", "Search: /find cn qb"), BotCommand("help", "How to use")]
         try:
             await app.bot.set_my_commands(cmds, scope=BotCommandScopeAllPrivateChats())
@@ -701,6 +725,7 @@ class TelegramBot:
         app.add_handler(CommandHandler("repeated", self.on_repeated))
         app.add_handler(MessageHandler(filters.VOICE & filters.ChatType.PRIVATE, self.on_voice))
         app.add_handler(CommandHandler("reindex", self.on_reindex))
+        app.add_handler(CommandHandler(STUDENT_COMMANDS, self.on_student_command))  # v4.1
         app.add_handler(CommandHandler(ADMIN_COMMANDS, self.on_admin_command))
         app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO,
                                        self.on_file))

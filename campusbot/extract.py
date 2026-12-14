@@ -117,7 +117,7 @@ def extract(data: bytes, file_name: str = "", mime: str = "") -> str:
             return _clean(pdf_text(data))
         if name.endswith((".docx", ".pptx", ".xlsx")) or data[:2] == b"PK":
             return _clean(office_text(data))
-        if name.endswith((".txt", ".csv", ".md")) or mime.startswith("text/"):
+        if name.endswith((".txt", ".csv", ".md", ".json")) or mime.startswith("text/") or mime == "application/json":
             return _clean(data.decode("utf-8", "replace"))
     except Exception as e:  # noqa: BLE001 - extraction is best-effort; the file is still saved
         log.warning("could not read text from %s: %s", file_name, e)

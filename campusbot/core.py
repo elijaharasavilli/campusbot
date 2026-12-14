@@ -13,6 +13,7 @@ from . import bus
 from .ai import AI
 from .ask import AskIndex
 from .config import Settings
+from .fees import FeeMixin
 from .finder import Finder, find_roll, last_past_seat, local_today, seat_lookup
 from .i18n import LANG_NAMES, ai_language, detect, t
 from .ids import Klass, looks_like_id, parse_class, parse_id
@@ -30,6 +31,7 @@ from .replies import (  # noqa: F401 - re-exported: the adapters and tests impor
     Text,
     Toast,
     User,
+    WithButtons,
     esc,
     short,
 )
@@ -45,8 +47,10 @@ from .roles import (
     in_audience,
     needs_scope,
 )
+from .roster import RosterMixin, parse_roster
 from .search import Searcher, normalize, parse_caption, profile_fit
 from .store import Doc, Profile, Store
+from .timetable import TimetableMixin
 
 
 def human_size(n: int) -> str:
@@ -73,6 +77,10 @@ PERSONAL_FILLER = {"my", "me", "na", "naa", "naaku", "mee", "en", "enoda", "enno
                    "enga", "kahan", "where", "is", "eppudu", "eppo", "kab", "when", "kavali", "venum", "chahiye",
                    "what", "enti", "enna", "kya", "hai", "number", "no", "details", "info", "plan", "date", "and",
                    "the", "of", "show", "send", "pls", "please", "bro", "for", "cheppu", "sollu", "batao", "list"}
+TODAY_WORDS = {"today", "todays", "inniki", "eeroju", "eroju", "ivala", "indru", "inniku", "aaj", "classes", "class",
+               "periods", "period"}  # v4.1: "today", "today classes", "inniki classes"
+TOMORROW_WORDS = {"tomorrow", "tmrw", "tmr", "repu", "naalai", "nalai", "kal"}
+TT_ONLY = {"timetable", "timetables", "tt", "time", "table", "class", "classes"}
 TYPED_QUESTION_WORDS = {"what", "why", "how", "explain", "define", "definition", "difference", "meaning",
                         "ante", "enti", "emiti", "ela", "enduku", "enna", "epdi", "eppadi", "yen", "kya", "kaise", "kyu",
                         "kyun", "matlab", "samjhao"}
@@ -138,7 +146,7 @@ TOP_ONLY = {"broadcast", "stats", "aistatus", "reindex", "jobs", "autohide"}  # 
 SEARCH_TOOLS = {"alias", "unalias", "forget"}  # change search for everyone: owner, dean, HOD
 
 
-class Brain(PeopleMixin):
+class Brain(PeopleMixin, RosterMixin, FeeMixin, TimetableMixin):
     """One college's bot. With a Hub (v4) there is one Brain per college, each seeing only its own data;
     without one (tests, a single-college install) it sees the whole database, as before v4."""
 
@@ -153,6 +161,11 @@ class Brain(PeopleMixin):
         self.asker = AskIndex(store, self.ai)
         self.outbox = outbox or Outbox(store)  # channels (Telegram, WhatsApp) register their senders here
         self.pending_invite: dict[int, dict] = {}  # the named invite wizard, per staff member
+        self.pending_roster: dict[int, dict] = {}  # v4.1: a class teacher sending the class list
+        self.pending_fee_proof: dict[int, tuple[float, str]] = {}  # v4.1: receipt / transaction ID after "I paid"
+        self.pending_fee_list: dict[int, dict] = {}  # v4.1: the office's paid / unpaid list, waiting for which
+        self.tt_data: dict[int, tuple[bytes, str]] = {}  # v4.1: a timetable photo, until we know its class
+        self.pending_schedule: dict[int, tuple[float, dict]] = {}  # v4.1: a calendar waiting for ✅
         self.limiter = RateLimiter(settings.rate_per_min)
         self.last_query: OrderedDict[int, str] = OrderedDict()  # per user, for paging and learning
         self.pending_rename: dict[int, tuple[int, float]] = {}  # admin id -> (doc id, when) waiting for a title
@@ -168,7 +181,7 @@ class Brain(PeopleMixin):
         self._lock = threading.Lock()
         self._admins: set[int] = set()
         self._roles: dict[int, Role] = {}
-        self._admins_at = 0.0
+        self._admins_at = float("-inf")
 
     # the same helpers a Hub offers, so the Telegram/WhatsApp adapters work with one college or many
     def find_duplicate(self, user: User, file_unique_id: str) -> Doc | None:
@@ -216,7 +229,7 @@ class Brain(PeopleMixin):
         return None if user_id in self.student_view else self.real_role(user_id)
 
     def _roles_changed(self) -> None:
-        self._admins_at = 0.0
+        self._admins_at = float("-inf")
 
     def is_real_admin(self, user_id: int) -> bool:
         return self.real_role(user_id) is not None
@@ -375,6 +388,14 @@ class Brain(PeopleMixin):
     # ------------------------------------------------------------------ student ID and class
     def set_student_id(self, user: User, raw: str) -> list[Reply]:
         lang = self.lang(user)
+        self.store.touch_user(user.id, user.name, user.username)
+        listed = self.roster_check_id(user, raw)  # v4.1: on a class list -> put in that class (or wait for the teacher)
+        if listed is not None:
+            p = self.store.profile(user.id)
+            if p.section and not p.bus_stops:  # setup step 2 (once): the bus stop
+                self.pending_bus[user.id] = time.monotonic()
+                listed.append(Text(t("bus_ask", lang), [[Button("🚶 No college bus", "bsx")]]))
+            return listed
         sid = parse_id(raw, self.store.get_setting("dept_codes", {}))
         fields: dict = {"student_id": sid.raw}
         if sid.parsed:
@@ -530,12 +551,80 @@ class Brain(PeopleMixin):
         if cropped < len(page.rows):
             lines.append(f"(For {len(page.rows) - cropped} row(s) I'll send the full photo instead of a cut-out.)")
         out: list[Reply] = [Text("\n".join(lines), [[Button("🚌 Send now", "bus:send"), Button("⏸ Hold", "bus:hold")]])]
-        if day.weekday() == 4 and not bus.day_status(self.store, day + timedelta(days=1)):  # Friday's sheet
+        from . import schedule
+
+        sat_known = schedule.covered(schedule.get(self.store), day + timedelta(days=1))  # the calendar knows
+        if day.weekday() == 4 and not sat_known and not bus.day_status(self.store, day + timedelta(days=1)):
             sat = (day + timedelta(days=1)).isoformat()
             out.append(Text("📅 Is tomorrow, <b>Saturday</b>, a college day?",
                             [[Button("🏫 Yes, college", f"busday:college:{sat}"),
                               Button("🏖 No, holiday", f"busday:holiday:{sat}")]]))
         return out
+
+    def schedule_upload(self, user: User, body: str, data: bytes | None) -> list[Reply]:
+        """v4.1: the owner / dean sends the academic schedule (PDF, photo or the JSON file); they check it, then ✅."""
+        import json
+
+        from . import schedule
+
+        if not self.is_top(user.id):
+            return [Text("Only the dean or the owner can change the college calendar.")]
+        parsed = None
+        raw = body or ""
+        if not raw.strip() and data:
+            try:
+                raw = data.decode("utf-8")
+            except UnicodeDecodeError:
+                raw = ""
+        if raw.strip().startswith("{"):
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if parsed is not None and schedule.validate(parsed):
+                return [Text("❌ That calendar file has problems:\n" + "\n".join(
+                    f"• {esc(e)}" for e in schedule.validate(parsed)[:6]))]
+        if parsed is None:
+            parsed = schedule.read_schedule(self.ai, raw)
+        if not parsed:
+            return [Text("❌ I couldn't read the calendar from that file. Send a clearer PDF or photo with "
+                         "<code>#schedule</code>, or the calendar JSON file.")]
+        self.pending_schedule[user.id] = (time.monotonic(), parsed)
+        return [Text(schedule.summary(parsed) + "\n\nIs this right? It replaces the current calendar.",
+                     [[Button("✅ Yes, use it", "sch:ok"), Button("✖️ Cancel", "sch:x")]])]
+
+    def schedule_button(self, user: User, what: str) -> list[Reply]:
+        from . import schedule
+
+        got = self.pending_schedule.pop(user.id, None)
+        if what != "ok" or not got:
+            return [Toast("OK"), Text("OK, the calendar wasn't changed.", edit=True)]
+        if not self.is_top(user.id) or time.monotonic() - got[0] > 1800:
+            return [Toast("Expired"), Text("That has expired. Send the calendar again.", edit=True)]
+        schedule.save(self.store, got[1])
+        return [Toast("✅"), Text("✅ The college calendar is updated. Students can ask <code>holidays</code>, "
+                                  "<code>is tomorrow holiday</code>, <code>cia eppudu</code> or /schedule.", edit=True)]
+
+    def student_command(self, user: User, name: str, arg: str = "") -> list[Reply]:
+        """v4.1 student commands: /today /tomorrow /timetable /schedule /holidays /fee /brief"""
+        from . import schedule
+
+        self.store.touch_user(user.id, user.name, user.username)
+        p = self.store.profile(user.id)
+        if name == "today":
+            return self.day_classes(user, 0)
+        if name == "tomorrow":
+            return self.day_classes(user, 1)
+        if name == "timetable":
+            return self.class_timetable(user) or self.myexams(user)
+        if name in ("schedule", "calendar", "holidays"):
+            kind = "holidays" if name == "holidays" else "overview"
+            return [Text(schedule.answer(schedule.get(self.store), kind, local_today(), schedule.group_of(p.year)))]
+        if name in ("fee", "fees"):
+            return self.fee_status(user)
+        if name in ("brief", "morning"):
+            return self.brief_toggle(user, arg)
+        return [Text("Unknown command. /help")]
 
     def myexams(self, user: User) -> list[Reply]:
         from .jobs import my_exams_text
@@ -608,8 +697,20 @@ class Brain(PeopleMixin):
             "📊 /classstats: how many of your students joined, by class and section",
             "🚌 <b>Bus:</b> post the day's route sheet photos with <code>#bus</code>: everyone gets their own bus "
             "(with their row cut out of the photo). <code>/nobus</code> for holidays (asks how many days).",
-            "📅 Upload an exam timetable (#tt): the bot reads the dates into the exam calendar (/myexams) and "
-            "reminds each student the evening before, with their seat.",
+            "🗓 <b>Timetables (#tt):</b> the bot asks <b>exam or class timetable</b> and <b>which class</b> "
+            "(<code>CIA 1 timetable CSE-B 1st year #tt</code> skips the questions). Exam timetable: dates go into "
+            "that class's exam calendar (/myexams) with a reminder the evening before. Class timetable: students "
+            "type <code>today</code> / <code>tomorrow</code> for their periods (you check what the AI read first).",
+            "🎯 Any file you upload: <b>🎯 Change class</b> on its card picks the year / class / section.",
+            "",
+            "📋 <b>Class list</b> (class teachers): /roster asks the class strength, then send the list of IDs and "
+            "names (Excel, PDF, photo or typed). Only students on it can join your class; you approve anyone else. "
+            "/notjoined shows who hasn't joined. <code>/roster add 24JUCS201 Ravi</code> · "
+            "<code>/roster remove 24JUCS201</code>",
+            "💰 <b>Fees:</b> students are asked \"Have you paid?\" and reminded at 6 PM. On <b>Wednesday and Saturday "
+            "at 8 PM</b> class teachers get the students who said they paid: tap ✅ or ❌. Send the office's list with "
+            "<code>#fees</code> (paid or unpaid). After the deadline you choose who keeps getting reminders. Saturday "
+            "8:30 PM: the dean and HODs get the report.",
             "",
             "👥 <b>People:</b> /invite asks who (name, title, branch, class) and makes the link. Students: /invite → "
             "🎒 Students gives a join link for your class (they only type their ID) · /joinposter prints it as a QR "
@@ -634,6 +735,9 @@ class Brain(PeopleMixin):
                       "🕒 /jobs: evening exam reminders, Monday report, nightly backup (run now or change times)",
                       "📦 /autohide 60: timetables, circulars and seating plans leave search after 60 days (/autohide off)",
                       "⚙️ <b>College:</b> /deptcode AD ADS · /exams CIA 1, CIA 2, Semester · /sections A B C D",
+                      "📅 <b>College calendar:</b> send the academic schedule (PDF, photo or JSON) with "
+                      "<code>#schedule</code>, check it and tap ✅. It sets working days, holidays, CIA and semester "
+                      "dates (I year and II-IV years), the fee date and events. Students: /schedule, /holidays.",
                       "/stats · /broadcast message · /aistatus · /reindex"]
         if r.name in ("owner", "trusted") and self.hub is not None:
             lines += ["", "🏫 <b>Every college</b> (you are " + esc(r.display) + "): /colleges (numbers, requests, "
@@ -655,6 +759,14 @@ class Brain(PeopleMixin):
         wizard = self.invite_text(user, text)
         if wizard is not None:
             return wizard
+        if user.id in self.pending_fee_proof:  # v4.1: a transaction ID right after "I paid"
+            proof = self.fee_proof(user, text=text)
+            if proof is not None:
+                return proof
+        if self.pending_roster.get(user.id) and self.is_admin(user.id):  # v4.1: class strength / typed class list
+            got = self.roster_text(user, text)
+            if got is not None:
+                return got
         self._note_lang(user, text)
         if text in ("⭐", "🌟", "★", "⭐️"):  # a star on its own: the saved files
             return self.my_files(user)
@@ -727,6 +839,23 @@ class Brain(PeopleMixin):
         rest = [w for w in words if w not in PERSONAL_FILLER]
         p = self.store.profile(user.id)
         lang = self.lang(user)
+        from . import schedule
+
+        cal = schedule.intent(rest)
+        if cal == "tomorrow":  # v4.1: "is tomorrow holiday", "repu selavu aa"
+            return [Text(schedule.answer(schedule.get(self.store), cal, local_today(), schedule.group_of(p.year)))]
+        if rest and set(rest) & TOMORROW_WORDS and set(rest) <= TOMORROW_WORDS | TODAY_WORDS:
+            return self.day_classes(user, 1)  # "tomorrow", "tomorrow classes"
+        if rest and set(rest) & (TODAY_WORDS - {"class", "classes"}) and set(rest) <= TODAY_WORDS:
+            return self.day_classes(user, 0)  # "today", "today classes", "inniki classes"
+        if rest and set(rest) <= TT_ONLY and set(rest) & {"timetable", "timetables", "tt", "table"}:
+            mine = self.class_timetable(user)  # "timetable", "class timetable": the class's weekly timetable
+            if mine is not None:
+                self._remember(user.id, "timetable")
+                return mine
+        if cal and not (rest and all(w in EXAM_WORDS for w in rest)):  # "holidays", "cia eppudu", "schedule"
+            if schedule.get(self.store):
+                return [Text(schedule.answer(schedule.get(self.store), cal, local_today(), schedule.group_of(p.year)))]
         if rest and all(w in SEAT_WORDS for w in rest) and p.student_id:
             out = self.myseat(user)
             query = "seating"
@@ -966,6 +1095,20 @@ class Brain(PeopleMixin):
                 return out
             if kind == "sa":
                 return self.send_all(user)
+            if kind == "sch":  # v4.1 the college calendar: use it / cancel
+                return self.schedule_button(user, parts[1] if len(parts) > 1 else "")
+            if kind == "tk":  # v4.1 timetable: exam or class?
+                return [Toast("✓"), *self._tt_class_step(user, int(parts[1]), parts[2])]
+            if kind == "cp":  # v4.1 the class picker (🎯 Class)
+                return self.class_pick_button(user, parts)
+            if kind == "tc":  # v4.1 the periods the AI read from a class timetable: right or not
+                return self.tt_confirm_button(user, parts)
+            if kind == "fe":  # v4.1 fees: I paid / pending (students), paid / not paid / remind (teachers)
+                return self.fee_button(user, parts)
+            if kind == "fl":  # v4.1 the office's paid / unpaid list
+                return self.fee_list_button(user, parts)
+            if kind == "ro":  # v4.1 class list: save / cancel / approve a student
+                return self.roster_button(user, parts)
             if kind == "iv":  # the invite wizard
                 return self.invite_button(user, parts)
             if kind == "lk":  # turn a student join link off / on
@@ -1031,6 +1174,10 @@ class Brain(PeopleMixin):
             if kind == "sec":
                 p = self.store.profile(user.id)
                 sec = "" if parts[1] == "-" else parts[1][:3].upper()
+                if sec and p.branch and p.year:  # v4.1: a class with a class list only takes students on it
+                    gate = self.roster_section_gate(user, p.branch, p.year, sec)
+                    if gate is not None:
+                        return [Toast("⏳"), *gate]
                 p = self.store.set_profile(user.id, section=sec)
                 label = Klass(p.branch, p.year, p.section).label if p.branch else "-"
                 out: list[Reply] = [Toast("✓"), Text(t("class_saved", self.lang(user), cls=esc(label)), edit=True)]
@@ -1227,10 +1374,21 @@ class Brain(PeopleMixin):
                data: bytes | None = None, force: bool = False) -> list[Reply]:
         r = self.role(user.id)
         if not r:
+            proof = self.fee_proof(user, photo_id=f.file_id) if f.kind in ("photo", "document") else None
+            if proof is not None:  # v4.1: the fee receipt right after "I paid"
+                return proof
             return [Text(t("only_admins", self.lang(user)))]
+        if re.search(r"#(fees?|feelist|paid|unpaid)\b", caption or "", re.I):
+            return self.fee_list_upload(user, body)  # v4.1: the office's paid / unpaid list
+        if re.search(r"#(schedule|calendar|academic)\b", caption or "", re.I):
+            return self.schedule_upload(user, body, data)  # v4.1: the college calendar
         dup = self.store.find_duplicate(f.file_unique_id)
         if dup:
             return [self._card(dup, "♻️ Already saved")]
+        if re.search(r"#(roster|students|classlist)\b", caption or "", re.I) or (
+                self.roster_waiting(user) and self.pending_roster[user.id].get("stage") == "list"
+                and len(parse_roster(body)) >= 3):
+            return self.roster_file(user, body)  # v4.1: the class list (Excel, PDF or photo)
         original_caption = caption
         audience, caption = self._audience_from_caption(r, caption)
         every = bool(self.hub is not None and r.name in ("owner", "trusted")
@@ -1274,7 +1432,7 @@ class Brain(PeopleMixin):
                                category=category, tags=" ".join(tags), body=body, uploaded_by=user.id, ocr=ocr,
                                audience=audience, every_college=every)
         notes = ["🌍 Shared with every college."] if every else []
-        if category in ("tt", "circular", "other") and body:  # exam timetable? fill the exam calendar
+        if category in ("circular", "other") and body:  # exam dates in a circular? fill the exam calendar
             from .jobs import pretty_day, read_exams
 
             events = read_exams(self.ai, body, local_today())
@@ -1296,9 +1454,14 @@ class Brain(PeopleMixin):
         if notes:
             note += "\n" + "\n".join(notes)
         out.insert(0, self._card(d, note, picker=cat is None or bool(ai_note)))
+        if category == "tt" and not every:  # v4.1: exam or class timetable? which class? (then the pop-ups)
+            mime = f.mime or ("image/jpeg" if f.kind == "photo" else "")
+            return out + self.tt_upload(user, d, original_caption, data, mime)
         auto = self._schedule_personal(user, d, original_caption)
         if auto:
             out.append(auto)
+        elif r.name == "hod" and not re.search(r"#(dept|all|everyone|college)\b", original_caption or "", re.I):
+            out += self.class_picker(user, d.id)  # v4.1: an HOD picks the year / class with one tap
         return out
 
     # ------------------------------------------------------------------ personal pop-ups (seating plan, timetable)
@@ -1657,6 +1820,8 @@ class Brain(PeopleMixin):
                          Button("🗑 Delete", f"a:del:{d.id}")])
             n = len(self.recipients(d))
             rows.append([Button(f"📣 Send to {short(audience_label(d.audience), 28)} ({n})", f"a:send:{d.id}")])
+            if by and by.name in ("hod", "owner", "trusted", "dean") and d.college_id != 0:
+                rows.append([Button("🎯 Change class", f"cp:{d.id}:-::0:")])
             if d.category == "seating":
                 seats = len(self.seat_matches(d))
                 if seats:
@@ -2012,6 +2177,10 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             return [Text(f"/{name} is for HODs, the dean and the owner. Ask them to add the short form.")]
         if name == "invite":
             return self.invite(user, arg)
+        if name in ("roster", "classlist"):
+            return self.roster_cmd(user, arg)
+        if name == "notjoined":
+            return self.missing_cmd(user, arg)
         if name == "setrole":
             return self.setrole(user, arg)
         if name == "removerole":
@@ -2173,7 +2342,7 @@ Reply ONLY with JSON: {"points": ["..."], "questions": ["..."]}"""
             if not arg.lstrip("-").isdigit():
                 return [Text(f"Usage: /{name} 123456789 (ask them to get their ID from @userinfobot)")]
             uid = int(arg)
-            self._admins_at = 0.0  # refresh the cached admin list on the next check
+            self._admins_at = float("-inf")  # refresh the cached admin list on the next check
             if name == "addadmin":
                 ok = self.store.add_admin(uid, user.id)
                 return [Text(f"{'✅ Added' if ok else 'Already an admin:'} {uid}")]

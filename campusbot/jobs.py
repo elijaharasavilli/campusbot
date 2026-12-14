@@ -5,6 +5,14 @@
   backup    every night (02:00): the whole database, gzipped, sent to the storage channel (or the owner)
   busremind 14:30 on college days: admins are reminded if the day's bus sheet isn't posted yet
   holidayask 17:00 the day before a public holiday: admins are asked whether college is closed
+  v4.1:
+  brief     07:30 on college days: students who turned it on get today's classes and what's coming
+  calendar  17:30 every day: a holiday or reopening tomorrow, an exam starting in 3 days (from the college calendar)
+  feeask    10:00 every day: students not asked yet about an open fee ("Have you paid?")
+  feeremind 18:00 every day: students whose fee is pending
+  feecheck  Wednesday + Saturday 20:00: class teachers check the students who said "I paid"
+  feeafter  10:00 the day after a fee's deadline: class teachers say who paid and whether to keep reminding
+  feereport Saturday 20:30: the dean gets every department, each HOD their own
 
 A job runs once per day (once per week for the report). If the server was asleep at the exact time, it runs when it
 wakes up, as long as it's still inside the job's window (a reminder at 23:30 would be useless, so it stops at 22:30).
@@ -30,6 +38,7 @@ class Job:
     until: time
     weekday: int | None = None  # 0 = Monday; None = every day
     label: str = ""
+    days: tuple[int, ...] = ()  # v4.1: only on these weekdays, once each day (feecheck: Wednesday and Saturday)
 
 
 JOBS = (
@@ -38,6 +47,13 @@ JOBS = (
     Job("backup", time(2, 0), time(23, 59), None, "💾 Database backup (every night)"),
     Job("busremind", time(14, 30), time(16, 0), None, "🚌 Remind admins if no bus sheet by 2:30 PM"),
     Job("holidayask", time(17, 0), time(21, 0), None, "📅 Ask admins the day before a public holiday"),
+    Job("brief", time(7, 30), time(10, 0), None, "🌅 Morning brief (students who turned it on)"),
+    Job("calendar", time(17, 30), time(21, 0), None, "🗓 College calendar news (holiday tomorrow, exams in 3 days)"),
+    Job("feeask", time(10, 0), time(20, 0), None, "💰 Ask students about an open fee"),
+    Job("feeremind", time(18, 0), time(21, 30), None, "💰 Fee reminders (6 PM)"),
+    Job("feecheck", time(20, 0), time(22, 30), None, "💰 Class teachers check fee claims (Wed + Sat)", (2, 5)),
+    Job("feeafter", time(10, 0), time(20, 0), None, "💰 After a fee deadline: ask class teachers"),
+    Job("feereport", time(20, 30), time(22, 30), 5, "💰 Fee report to the dean and HODs (Saturday)"),
 )
 
 
@@ -68,6 +84,8 @@ def due(store, now: datetime | None = None) -> list[Job]:
     out = []
     for job in JOBS:
         if job.weekday is not None and now.weekday() != job.weekday:
+            continue
+        if job.days and now.weekday() not in job.days:
             continue
         start = job_time(store, job)
         length = datetime.combine(now.date(), job.until) - datetime.combine(now.date(), job.at)
@@ -256,3 +274,31 @@ def bus_reminder_items(brain, today: date) -> list[tuple[int, str, None]]:
     from .bus import no_sheet_reminder
 
     return no_sheet_reminder(brain, today)
+
+
+# --------------------------------------------------------------------------- v4.1: what each job sends
+def _brief(brain, today: date):
+    from .timetable import brief_items
+
+    return brief_items(brain, today)
+
+
+def _calendar(brain, today: date):
+    from .schedule import reminder_items as calendar_items
+
+    return calendar_items(brain, today)
+
+
+def _fees(name: str):
+    def run(brain, today: date):
+        from . import fees
+
+        return {"feeask": fees.ask_items, "feeremind": fees.remind_items, "feecheck": fees.check_items,
+                "feeafter": fees.after_items, "feereport": fees.report_items}[name](brain, today)
+
+    return run
+
+
+BUILDERS = {"reminder": reminder_items, "report": report_items, "busremind": bus_reminder_items,
+            "brief": _brief, "calendar": _calendar,
+            **{n: _fees(n) for n in ("feeask", "feeremind", "feecheck", "feeafter", "feereport")}}

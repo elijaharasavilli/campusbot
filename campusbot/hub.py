@@ -43,9 +43,9 @@ class Hub:
         self._brains: dict[int, Brain] = {}
         self._lock = threading.Lock()
         self._trusted: dict[int, str] = {}
-        self._trusted_at = 0.0
+        self._trusted_at = float("-inf")
         self._colleges: dict[int, dict] = {}
-        self._colleges_at = 0.0
+        self._colleges_at = float("-inf")
         self.pending_request: dict[int, dict] = {}  # /newcollege form, per person
 
     # ------------------------------------------------------------------ colleges and brains
@@ -226,7 +226,7 @@ class Hub:
         if len(self.store.platform_admins()) >= self.max_trusted:
             return [Text(f"❌ There are already {self.max_trusted} trusted admins.")]
         self.store.add_platform_admin(user.id, inv["name"] or user.name, inv["created_by"])
-        self._trusted_at = 0.0
+        self._trusted_at = float("-inf")
         if not self.store.college_of(user.id):
             self.store.set_college_of(user.id, min(self.colleges(fresh=True) or {1: None}))
         who = Role("trusted", person=inv["name"] or user.name).display
@@ -323,7 +323,7 @@ class Hub:
         if not arg.lstrip("-").isdigit():
             return [Text("Usage: <code>/untrust 123456789</code> (the number from /trusted)")]
         ok = self.store.remove_platform_admin(int(arg))
-        self._trusted_at = 0.0
+        self._trusted_at = float("-inf")
         return [Text("✅ Removed." if ok else "That person isn't a trusted admin.")]
 
     def go(self, user: User, arg: str) -> list[Reply]:

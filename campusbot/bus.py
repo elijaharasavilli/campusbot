@@ -397,6 +397,11 @@ def is_college_day(store, day: date) -> bool:
     status = day_status(store, day)
     if status:
         return status == "college"
+    from . import schedule  # v4.1: the college calendar knows working Saturdays and every holiday
+
+    working = schedule.is_working_day(schedule.get(store), day)
+    if working is not None:
+        return working
     if day.weekday() == 6:  # Sunday
         return False
     if day.weekday() == 5:  # Saturday: only when an admin said so
@@ -437,6 +442,10 @@ def holiday_question(brain, today: date) -> tuple[list[int], str, str] | None:
     name = PUBLIC_HOLIDAYS.get(tomorrow.isoformat())
     if not name or day_status(brain.store, tomorrow):
         return None
+    from . import schedule
+
+    if schedule.covered(schedule.get(brain.store), tomorrow):
+        return None  # the college calendar already says whether tomorrow is a working day
     from datetime import UTC, time
 
     since = datetime.combine(today - timedelta(days=30), time(0), UTC)

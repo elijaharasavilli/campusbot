@@ -311,6 +311,32 @@ college_requests = Table(  # "add my college": the owner or a trusted admin appr
     Column("handled_by", BigInteger, nullable=False, default=0),
 )
 
+roster = Table(  # v4.1: each class's student list (ID + name), uploaded by the class teacher
+    "roster", meta,
+    Column("college_id", Integer, primary_key=True, autoincrement=False, default=1),
+    Column("student_id", String(30), primary_key=True),  # upper case
+    Column("dept", String(16), nullable=False, default=""),
+    Column("year", Integer, nullable=False, default=0),
+    Column("section", String(4), nullable=False, default=""),
+    Column("name", String(100), nullable=False, default=""),
+    Column("user_id", BigInteger, nullable=True),  # the Telegram account that joined with this ID
+    Column("added_by", BigInteger, nullable=False, default=0),
+    Column("added_at", DateTime(timezone=True), nullable=False, default=_now),
+)
+
+fees = Table(  # v4.1: each student's answer for a fee (from the college calendar)
+    "fees", meta,
+    Column("college_id", Integer, primary_key=True, autoincrement=False, default=1),
+    Column("fee", String(80), primary_key=True),  # "2027-01-18 Exam + ERP + Stationery fee payment"
+    Column("user_id", BigInteger, primary_key=True, autoincrement=False),
+    Column("status", String(10), nullable=False, default="asked"),  # asked | pending | claimed | paid | stopped
+    Column("remind_after", Boolean, nullable=False, default=False),  # after the deadline: the teacher said remind
+    Column("claimed_at", DateTime(timezone=True), nullable=True),
+    Column("proof", String(300), nullable=False, default=""),  # a transaction ID, or "photo:<telegram file id>"
+    Column("updated_at", DateTime(timezone=True), nullable=False, default=_now),
+    Column("updated_by", BigInteger, nullable=False, default=0),
+)
+
 SCOPED = (docs, users, roles, invites, searches, clicks, requests, bus_pages, bus_sent)  # got a college_id in v4
 REBUILT = (settings_table, aliases, bus_rows)  # college_id is part of the key, so the table is rebuilt once
 
@@ -1359,3 +1385,87 @@ class Store:
         return {"users": n_users, "active_users": n_active, "files": len(live), "searches": n_searches,
                 "downloads": int(n_downloads), "by_category": by_cat,
                 "top": [(r[0], r[1], r[2]) for r in top]}
+
+    # ------------------------------------------------------------------ v4.1 class roster
+    def roster_add(self, rows: list[tuple[str, str]], dept: str, year: int, section: str, by: int,
+                   replace: bool = False) -> int:
+        """Save (student ID, name) rows for one class; replace=True drops the class's old list first (joined
+        students keep their link). An ID already in another class moves to this one. Returns how many saved."""
+        n = 0
+        with self.engine.begin() as c:
+            linked = {}
+            if replace:
+                q = select(roster.c.student_id, roster.c.user_id).where(
+                    roster.c.college_id == self._c, roster.c.dept == dept, roster.c.year == year,
+                    roster.c.section == section)
+                linked = {r[0]: r[1] for r in c.execute(q)}
+                c.execute(delete(roster).where(roster.c.college_id == self._c, roster.c.dept == dept,
+                                               roster.c.year == year, roster.c.section == section))
+            for sid, name in rows:
+                sid = sid.strip().upper()
+                if not sid:
+                    continue
+                old = c.execute(select(roster.c.user_id).where(roster.c.college_id == self._c,
+                                                                roster.c.student_id == sid)).first()
+                uid = linked.get(sid) or (old[0] if old else None)
+                c.execute(delete(roster).where(roster.c.college_id == self._c, roster.c.student_id == sid))
+                c.execute(insert(roster).values(college_id=self._c, student_id=sid, dept=dept, year=year,
+                                                section=section, name=(name or "").strip()[:100], user_id=uid,
+                                                added_by=by))
+                n += 1
+        return n
+
+    def roster_remove(self, sid: str) -> bool:
+        with self.engine.begin() as c:
+            return c.execute(delete(roster).where(roster.c.college_id == self._c,
+                                                  roster.c.student_id == sid.strip().upper())).rowcount > 0
+
+    def roster_entry(self, sid: str) -> dict | None:
+        with self.engine.connect() as c:
+            r = c.execute(select(roster).where(roster.c.college_id == self._c,
+                                               roster.c.student_id == sid.strip().upper())).first()
+        return dict(r._mapping) if r else None
+
+    def roster_of(self, dept: str, year: int, section: str) -> list[dict]:
+        with self.engine.connect() as c:
+            q = select(roster).where(roster.c.college_id == self._c, roster.c.dept == dept, roster.c.year == year,
+                                     roster.c.section == section).order_by(roster.c.student_id)
+            return [dict(r._mapping) for r in c.execute(q)]
+
+    def roster_classes(self) -> set[tuple[str, int, str]]:
+        """Classes that have a list (only those are locked to their list)."""
+        with self.engine.connect() as c:
+            q = select(roster.c.dept, roster.c.year, roster.c.section).where(roster.c.college_id == self._c).distinct()
+            return {(r[0], r[1], r[2]) for r in c.execute(q)}
+
+    def roster_link(self, sid: str, user_id: int | None) -> None:
+        """Tie an ID on the list to the Telegram account that joined with it (None = untie)."""
+        with self.engine.begin() as c:
+            if user_id is not None:  # one account, one ID
+                c.execute(update(roster).where(roster.c.college_id == self._c, roster.c.user_id == user_id)
+                          .values(user_id=None))
+            c.execute(update(roster).where(roster.c.college_id == self._c, roster.c.student_id == sid.strip().upper())
+                      .values(user_id=user_id))
+
+    # ------------------------------------------------------------------ v4.1 fees
+    def fee_get(self, fee: str, user_id: int) -> dict | None:
+        with self.engine.connect() as c:
+            r = c.execute(select(fees).where(fees.c.college_id == self._c, fees.c.fee == fee,
+                                             fees.c.user_id == user_id)).first()
+        return dict(r._mapping) if r else None
+
+    def fee_set(self, fee: str, user_id: int, by: int = 0, **fields) -> None:
+        fields = {k: v for k, v in fields.items() if k in ("status", "remind_after", "claimed_at", "proof")}
+        with self.engine.begin() as c:
+            where = (fees.c.college_id == self._c, fees.c.fee == fee, fees.c.user_id == user_id)
+            if c.execute(select(fees.c.user_id).where(*where)).first():
+                c.execute(update(fees).where(*where).values(updated_at=_now(), updated_by=by, **fields))
+            else:
+                c.execute(insert(fees).values(college_id=self._c, fee=fee, user_id=user_id, updated_at=_now(),
+                                              updated_by=by, **fields))
+
+    def fee_rows(self, fee: str) -> dict[int, dict]:
+        with self.engine.connect() as c:
+            q = select(fees).where(fees.c.college_id == self._c, fees.c.fee == fee)
+            return {r.user_id: dict(r._mapping) for r in c.execute(q)}
+

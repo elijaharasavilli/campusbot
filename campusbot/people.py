@@ -294,13 +294,19 @@ class PeopleMixin:
                 fields["year"] = inv["year"]
             if inv["section"]:
                 fields["section"] = inv["section"]
-            if fields:
-                self.store.set_profile(user.id, **fields)
             from .i18n import t
 
             who = scope_words(inv["dept"], inv["year"], inv["section"])
             out: list[Reply] = [Text(t("welcome", lang, college=esc(self.college_name), n=self.store.count_in()),
                                      keyboard=self.keyboard())]
+            gate = self.roster_join_gate(user, inv["dept"], inv["year"], inv["section"])  # v4.1: class list check
+            if gate is not None:
+                if gate:
+                    return out + gate
+                out.append(Text(f"🎒 You opened the <b>{esc(who)}</b> link.\n\n" + t("ask_id", lang)))
+                return out
+            if fields:
+                self.store.set_profile(user.id, **fields)
             if not self.store.profile(user.id).student_id:
                 out.append(Text(f"🎒 You joined <b>{esc(who)}</b>.\n\n" + t("ask_id", lang)))
             return out
@@ -315,7 +321,8 @@ class PeopleMixin:
                      f"<code>CIA 1 timetable</code>) to share it with <b>{esc(audience_label(r.audience()))}</b>. "
                      "/invite to bring in your people, /adminhelp shows everything you can do.",
                      keyboard=self.keyboard()),
-                Notify([inv["created_by"]], f"✅ {esc(r.display)} joined.")]
+                Notify([inv["created_by"]], f"✅ {esc(r.display)} joined."),
+                *(self.roster_start(user, r.klass) if r.name == "teacher" and r.year and r.section else [])]
 
     # ------------------------------------------------------------------ links and posters
     def links(self, user: User) -> list[Reply]:

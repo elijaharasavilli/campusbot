@@ -156,6 +156,8 @@ def test_timetable_upload_sends_each_class_its_exams(settings, store):
     b = Brain(settings, store, FakeAI(embed=False, chat=chat))
     b.text(STUDENT, "24JUCS224")
     out = up(b, "CIA 2 exam timetable #tt", "CIA 2 exam timetable: Computer Networks, DBMS, exam dates below")
+    assert "Which branch" in out[-1].text  # v4.1: the owner picks who it's for (here: the whole college)
+    out = b.button(ADMIN, [bt.data for row in out[-1].buttons for bt in row if bt.data.endswith(":*:0:")][0])
     assert any("each get their own exam dates" in getattr(x, "text", "") for x in out)
     b.pending_sends[1] = (time.monotonic() - 1, ADMIN.id, "tt")
     note = [x for x in b.due_sends() if isinstance(x, PersonalNotify)][0]

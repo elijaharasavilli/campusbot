@@ -47,6 +47,15 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
   sheet is posted by 2:30 PM on a college day, admins get a reminder.
 - ⏰ **Reminded the evening before:** at 7 PM every student gets tomorrow's exams and their own seat, in their
   language ("நாளை, Thu 3 Dec: 📝 Computer Networks (FN) · 🪑 Lecture Hall 8 · Row 5 · Seat 34").
+- 📚 **Your classes (v4.1):** `today` / `tomorrow` gives your own periods from your class timetable (read by AI,
+  checked by the teacher), `/timetable` the timetable itself, and `/brief` turns on a 7:30 morning message with
+  your day: classes, exams on, "CIA I in 3 days", a holiday tomorrow. Only on college days.
+- 🗓 **The college calendar (v4.1):** `is tomorrow holiday`, `cia eppudu`, `/holidays`, `/schedule`, from the
+  academic schedule (working days, holidays, CIA and semester exams, reopening, fee date, events), with separate
+  dates for I year and II-IV years. The evening before a holiday, and 3 days before your exams, you get a message.
+  Bus reminders follow the same working days (working Saturdays included).
+- 💰 **Fees (v4.1):** "Have you paid?" once, a 6 PM reminder while it's pending, nothing more after "I paid"
+  (optionally with the receipt photo or transaction ID). Your fee status is private to you and your teachers.
 - 📅 `/myexams`: the exam calendar, read automatically from the exam timetables staff upload (AI, with a plain
   line reader as backup), with the seat for each day once the seating plan is out.
 - 📅 **Never an old room:** the bot reads the exam date on each plan ("DATE: 30.11.2026 FN"). Finished exams are
@@ -126,6 +135,19 @@ times. Searching is hard too: students type `cd qb` while the file is called *Co
   underneath, on Telegram or WhatsApp.
 - 👥 **Combined classes:** `/combine cnlab = 3rd year CSE-A, 3rd year CYS-A`, then `#cnlab` in a caption or
   `/notice #cnlab …` reaches every class in it. Staff of any class in the group can post and manage.
+- 🗓 **Timetables (v4.1):** the bot asks **exam or class timetable** and **which class**. An HOD gets one-tap
+  buttons for their branch's years and sections only; the dean picks branch → year → section, a whole year, the
+  branch or the college. A caption like `CIA 1 timetable CSE-B 1st year` skips the questions. **🎯 Change class**
+  works on any file.
+- 📋 **Class lists (v4.1):** when a class teacher joins, the bot asks the class strength and the list of IDs and
+  names (Excel, PDF, photo or typed). From then on only students on the list can join that class (one Telegram
+  account per ID); anyone else waits for the teacher's ✅. `/notjoined` lists who hasn't joined yet.
+- 💰 **Fee checks (v4.1):** on Wednesday and Saturday at 8 PM each class teacher gets the students who said "I paid"
+  (with the receipt) and taps ✅ or ❌; the office's paid / unpaid list can be sent with `#fees`. After the deadline
+  the teacher chooses who keeps getting reminders. Unchecked claims for 2 check days reach the HOD. Saturday
+  report: the dean sees every department and year, each HOD their own.
+- 📅 **College calendar (v4.1):** the dean sends the academic schedule with `#schedule`, checks what the bot read
+  and taps ✅. Next year's schedule (or a change) goes in the same way.
 - 🤖 **Send a file with no caption:** the AI reads it and files it ("CIA 1 Timetable 3rd year" under Timetable).
 - 📊 `/classstats`: each teacher/HOD sees how many of their students joined, by class, section and language.
 - 📬 **Monday report** for each HOD, the dean and the owner: students joined, new files, and what students searched
@@ -239,7 +261,7 @@ python -m campusbot
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                    # 242 tests on SQLite
+pytest                                    # 264 tests on SQLite
 CAMPUSBOT_TEST_DB=postgresql://... pytest  # the same tests on Postgres (CI does both)
 ```
 
@@ -263,6 +285,11 @@ The tests cover:
   class links, trusted admins (owner only, at most 3), new-college requests, pause, the daily AI limit, promote /
   remove / move, the QR poster, files for every college, the scheduler running every college with one backup, and
   upgrading a real v3.7 database (and a v3.7 backup) into the first college on SQLite and Postgres
+- **v4.1:** class lists (parsing typed / Excel / PDF lists, locked classes, approvals, an ID moved to a new phone),
+  the academic schedule (answers by year group, evening news, bus working days, upload with a check), exam vs class
+  timetables and the class picker (an HOD stays inside the department), reading periods, `today` / `tomorrow`, the
+  morning brief, and every fee rule (ask, pending, "I paid", the Wednesday/Saturday check, the office list, after
+  the deadline, the Saturday report, unchecked claims reaching the HOD)
 - the WhatsApp adapter against a fake Meta Graph API: signatures, buttons and lists, the file bridge, the 24 h rule
 - profiles, new versions, learning from taps, and student view
 - upgrading an old database
@@ -271,7 +298,7 @@ The tests cover:
 ## Roadmap
 
 - A web stats page for the HOD
-- More colleges on one bot (each college's files only for its own students)
 - Polls for CRs, "ask your CR" doubt box
+- WhatsApp for the college (waiting for the college's approval)
 
 MIT licensed. Made by Elijah Arasavilli.
